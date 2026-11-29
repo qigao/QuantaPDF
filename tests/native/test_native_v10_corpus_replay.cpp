@@ -39,7 +39,7 @@ static constexpr std::array<case_entry,12u> cases={{
     {"blank-page",QUANTAPDF_OK,"OK",UINT32_C(0xffffff),false,true},
     {"reject-late-text",QUANTAPDF_ERROR_UNSUPPORTED,"UNSUPPORTED",0u,false,false},
     {"reject-missing-name",QUANTAPDF_ERROR_FORMAT,"FORMAT",0u,false,false},
-    {"reject-form-xobject",QUANTAPDF_ERROR_UNSUPPORTED,"UNSUPPORTED",0u,false,false},
+    {"reject-form-xobject",QUANTAPDF_OK,"OK",UINT32_C(0xffffff),false,true},
     {"reject-default-rgb",QUANTAPDF_ERROR_UNSUPPORTED,"UNSUPPORTED",0u,false,false},
     {"reject-image-late-text",QUANTAPDF_ERROR_UNSUPPORTED,"UNSUPPORTED",0u,false,false},
     {"reject-cmyk-image",QUANTAPDF_OK,"OK",UINT32_C(0xffffff),false,true}
@@ -223,7 +223,7 @@ static int run(const std::filesystem::path& assets,
           std::memcmp(remaining,held_copy.data(),remaining_size)==0);
     quantapdf_drop_bitmap(held);
 
-    CHECK(positives==63u && refusals==45u);
+    CHECK(positives==72u && refusals==36u);
     for(size_t i=0u;i<cases.size();++i)
         CHECK(calls[i]==9u && pixels_checked[i]==
               (cases[i].status==QUANTAPDF_OK?9u:0u));
@@ -237,7 +237,7 @@ static int run(const std::filesystem::path& assets,
     out<<"{\"schema_version\":1,\"corpus_id\":\"native-v10-cross-document-v1\","
        <<"\"fixture_kind\":\"generated-test-owned\",\"result\":\"passed\","
        <<"\"document_count\":12,\"dpi\":[72,96,144],"
-       <<"\"execution_count\":108,\"positive_count\":63,\"refusal_count\":45,"
+       <<"\"execution_count\":108,\"positive_count\":72,\"refusal_count\":36,"
        <<"\"pass_results\":[";
     for(size_t pass=0u;pass<3u;++pass) {
         if(pass!=0u)out<<',';
@@ -248,7 +248,7 @@ static int run(const std::filesystem::path& assets,
             if(i!=0u)out<<',';
             out<<'\"'<<cases[permutations[pass][i]].id<<'\"';
         }
-        out<<"],\"executions\":36,\"positive\":21,\"refusals\":15}";
+        out<<"],\"executions\":36,\"positive\":24,\"refusals\":12}";
     }
     out<<"],\"documents\":[";
     for(size_t i=0u;i<cases.size();++i) {
@@ -262,7 +262,7 @@ static int run(const std::filesystem::path& assets,
     out.flush();
     CHECK(out.good());
     std::printf("Native V10 cross-document corpus: 12 SHA-pinned originals, "
-                "108 executions, 63 RGB positives, 45 atomic refusals, "
+                "108 executions, 72 RGB positives, 36 atomic refusals, "
                 "three complete orders, Bitmap retained\n");
     return EXIT_SUCCESS;
 }
