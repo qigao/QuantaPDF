@@ -17,7 +17,6 @@ quantapdf_status quantapdf_recompress_images(
         QUANTAPDF_IMAGE_RECOMPRESSION_DEFAULT_MAX_DECODED_BYTES;
     quantapdf_output *output;
     quantapdf_status status;
-    quantapdf_backend_image_recompression_test_stats test_stats = {0};
     int test_fault = 0;
 
     if (out_output == NULL)
@@ -38,6 +37,7 @@ quantapdf_status quantapdf_recompress_images(
     if (status != QUANTAPDF_OK)
         return status;
 #if defined(QUANTAPDF_TESTING)
+    quantapdf_backend_image_recompression_test_stats test_stats = {0};
     test_fault = document->test_image_fault;
     document->test_image_fault = 0;
     document->test_image_unique_count = 0;
