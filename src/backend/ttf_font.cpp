@@ -727,6 +727,10 @@ bool copy_subset_safe_table(std::string const& tag)
         tag == "fpgm" || tag == "prep" || tag == "gasp";
 }
 
+quantapdf_status write_sfnt(uint32_t version,
+    const std::map<std::string,std::vector<unsigned char>>& tables,
+    std::vector<unsigned char>* out);
+
 quantapdf_status build_subset_sfnt(
     ttf_font_face const& face,
     std::map<uint16_t, uint32_t> const& used_glyphs,
@@ -884,6 +888,13 @@ quantapdf_status build_subset_sfnt(
         tables["post"] = std::move(post);
     }
 
+    return write_sfnt(be32(face.data),tables,out);
+}
+
+quantapdf_status write_sfnt(uint32_t version,
+    const std::map<std::string,std::vector<unsigned char>>& tables,
+    std::vector<unsigned char>* out)
+{
     if (tables.size() > std::numeric_limits<uint16_t>::max())
         return QUANTAPDF_ERROR_UNSUPPORTED;
     uint16_t const table_count =
@@ -900,7 +911,7 @@ quantapdf_status build_subset_sfnt(
     size_t const directory_size =
         12u + static_cast<size_t>(table_count) * 16u;
     out->assign(directory_size, 0u);
-    put32(*out, 0u, be32(face.data));
+    put32(*out, 0u, version);
     put16(*out, 4u, table_count);
     put16(
         *out, 6u,
@@ -958,6 +969,119 @@ quantapdf_status build_subset_sfnt(
 }
 
 } // namespace
+
+quantapdf_status build_outline_font(size_t serial,uint16_t fs_type,uint16_t units,int16_t ascent,int16_t descent,
+    std::span<const rebuilt_glyph> glyphs,std::vector<unsigned char>& out)
+{
+    if(glyphs.empty() || glyphs.size()>=UINT16_MAX)return QUANTAPDF_ERROR_UNSUPPORTED;
+    std::map<std::string,std::vector<unsigned char>> tables;
+    auto& glyf=tables["glyf"];
+    auto& loca=tables["loca"];
+    auto& hmtx=tables["hmtx"];
+    std::map<uint16_t,uint32_t> unicode;
+    // The new glyph zero is empty, including when the original .notdef
+    // had instructions or composite references to unrelated glyphs.
+    append32(loca,0);
+    append32(hmtx,0);
+    uint16_t max_points=0,max_contours=0,max_advance=0;
+    int left=0,bottom=0,right=0,top=0;
+    uint16_t id=0;
+    for(const auto& glyph:glyphs) {
+        unicode.emplace(++id,glyph.scalar);
+        if(glyph.contours.size()>INT16_MAX || glyf.size()>UINT32_MAX)
+            return QUANTAPDF_ERROR_UNSUPPORTED;
+        append32(loca,static_cast<uint32_t>(glyf.size()));
+        append16(hmtx,glyph.advance);
+        max_advance=std::max(max_advance,glyph.advance);
+        if(glyph.contours.empty()) {
+            append16(hmtx,0);
+            continue;
+        }
+        int x0=INT16_MAX,y0=INT16_MAX,x1=INT16_MIN,y1=INT16_MIN;
+        size_t count=0;
+        for(auto const& contour:glyph.contours) {
+            if(contour.empty() || contour.size()>UINT16_MAX-count)return QUANTAPDF_ERROR_UNSUPPORTED;
+            count+=contour.size();
+            for(auto p:contour) {
+                if(!(p.x>=INT16_MIN && p.x<=INT16_MAX && p.y>=INT16_MIN && p.y<=INT16_MAX &&
+                     p.x==std::trunc(p.x) && p.y==std::trunc(p.y)))return QUANTAPDF_ERROR_UNSUPPORTED;
+                x0=std::min(x0,int(p.x));x1=std::max(x1,int(p.x));
+                y0=std::min(y0,int(p.y));y1=std::max(y1,int(p.y));
+            }
+        }
+        left=std::min(left,x0);right=std::max(right,x1);
+        bottom=std::min(bottom,y0);top=std::max(top,y1);
+        max_points=std::max(max_points,uint16_t(count));
+        max_contours=std::max(max_contours,uint16_t(glyph.contours.size()));
+        append16(hmtx,uint16_t(x0));
+        append16(glyf,uint16_t(glyph.contours.size()));
+        for(auto n:{x0,y0,x1,y1})append16(glyf,uint16_t(n));
+        size_t end=0;
+        for(const auto& contour:glyph.contours) {
+            end+=contour.size();
+            append16(glyf,uint16_t(end-1u));
+        }
+        append16(glyf,0); // No instructions.
+        for(const auto& contour:glyph.contours)
+            for(auto p:contour)glyf.push_back(p.on_curve?1:0);
+        for(bool horizontal:{true,false}) {
+            int last=0;
+            for(const auto& contour:glyph.contours)for(auto p:contour) {
+                const int value=int(horizontal?p.x:p.y);
+                if(value-last<INT16_MIN || value-last>INT16_MAX)return QUANTAPDF_ERROR_UNSUPPORTED;
+                append16(glyf,uint16_t(value-last));
+                last=value;
+            }
+        }
+        pad4(glyf);
+    }
+    if(glyf.size()>UINT32_MAX)return QUANTAPDF_ERROR_UNSUPPORTED;
+    append32(loca,static_cast<uint32_t>(glyf.size()));
+    const uint16_t n=uint16_t(glyphs.size()+1);
+    auto& head=tables["head"];head.resize(54);
+    put32(head,0,0x10000);put32(head,4,0x10000);put32(head,12,0x5f0f3cf5);
+    // A fixed 1970 epoch avoids copying source dates or asking readers
+    // to guess whether an all-zero timestamp used the Unix epoch.
+    constexpr uint32_t unix_epoch_in_sfnt_seconds=2082844800u;
+    put32(head,24,unix_epoch_in_sfnt_seconds);
+    put32(head,32,unix_epoch_in_sfnt_seconds);
+    put16(head,18,units);put16(head,36,uint16_t(left));put16(head,38,uint16_t(bottom));
+    put16(head,40,uint16_t(right));put16(head,42,uint16_t(top));put16(head,46,8);
+    put16(head,48,2);put16(head,50,1);
+    auto& hhea=tables["hhea"];hhea.resize(36);
+    put32(hhea,0,0x10000);put16(hhea,4,uint16_t(ascent));put16(hhea,6,uint16_t(descent));
+    put16(hhea,10,max_advance);put16(hhea,12,uint16_t(left));put16(hhea,16,uint16_t(right));
+    put16(hhea,18,1);put16(hhea,34,n);
+    auto& maxp=tables["maxp"];maxp.resize(32);
+    put32(maxp,0,0x10000);put16(maxp,4,n);put16(maxp,6,max_points);
+    put16(maxp,8,max_contours);put16(maxp,14,1);
+    auto& post=tables["post"];post.resize(32);put32(post,0,0x30000);
+    // Carry the permission field through to the subset. No source table
+    // or its vendor metadata is needed for the reconstructed OS/2 record.
+    auto& os2=tables["OS/2"];os2.resize(96);
+    put16(os2,0,3);put16(os2,2,units/2);put16(os2,4,400);put16(os2,6,5);
+    put16(os2,8,fs_type);put16(os2,62,0x40);
+    uint16_t first=UINT16_MAX,last=0;
+    for(const auto& glyph:glyphs) {
+        const auto value=uint16_t(std::min<uint32_t>(glyph.scalar,UINT16_MAX));
+        first=std::min(first,value);last=std::max(last,value);
+    }
+    put16(os2,64,first);put16(os2,66,last);
+    put16(os2,68,uint16_t(ascent));put16(os2,70,uint16_t(descent));
+    put16(os2,74,uint16_t(std::max(top,int(ascent))));
+    put16(os2,76,uint16_t(-std::min(bottom,int(descent))));
+    put16(os2,92,32);put16(os2,94,1);
+    // Give every subset a distinct PostScript name without carrying over
+    // any original name records. ID 6, Windows Unicode BMP, English.
+    std::string label="AAAAAA+QuantaPDF";
+    for(size_t i=6;i>0;--i,serial/=26)label[i-1]=char('A'+serial%26);
+    if(serial)return QUANTAPDF_ERROR_UNSUPPORTED;
+    auto& name=tables["name"];
+    for(int v:{0,1,18,3,1,0x409,6,int(label.size()*2),0})append16(name,uint16_t(v));
+    for(char c:label)append16(name,uint16_t(c));
+    tables["cmap"]=build_subset_cmap(unicode,n);
+    return write_sfnt(0x10000,tables,&out);
+}
 
 uint32_t ttf_glyph_index::offset(size_t i) const
 {
@@ -1094,6 +1218,7 @@ quantapdf_status ttf_font_face::parse(unsigned char const* bytes,
     uint16_t fs_selection = 0u;
     uint16_t weight_class = 400u;
     if (os2.found && os2.size >= 78u) {
+        result.fs_type = be16(bytes + os2.offset + 8u);
         weight_class = be16(bytes + os2.offset + 4u);
         fs_selection = be16(bytes + os2.offset + 62u);
         int16_t const typo_ascent = bes16(bytes + os2.offset + 68u);

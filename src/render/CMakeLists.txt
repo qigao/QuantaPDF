@@ -16,10 +16,11 @@ target_sources(quantapdf PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/ir_raster_v1.h")
 
 
-# Native linear solid/dashed Stroke and the earlier butt-cap V0 producer.
-target_sources(quantapdf PRIVATE
+# The redaction writer and rasterizer share the C11 stroke outline producer.
+target_sources(quantapdf_backend PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/ir_stroke_polyline_v1.c"
-  "${CMAKE_CURRENT_SOURCE_DIR}/ir_stroke_polyline_v1.h"
+  "${CMAKE_CURRENT_SOURCE_DIR}/ir_stroke_polyline_v1.h")
+target_sources(quantapdf PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/ir_stroke_v0.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/ir_stroke_v0.h")
 

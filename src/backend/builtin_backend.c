@@ -484,7 +484,38 @@ static quantapdf_status builtin_edit_content(
     return quantapdf_qpdf_edit_content(edit, page_index, request);
 }
 
+static quantapdf_status builtin_edit_page_count(void *edit, int *count)
+{
+    return quantapdf_qpdf_edit_page_count(edit, count);
+}
+
+static quantapdf_status builtin_detect_paragraphs(
+    void *edit, int page_index, quantapdf_pdf_paragraph_frame **frames,
+    size_t *count, char **text)
+{
+    return quantapdf_qpdf_detect_paragraphs(edit, page_index, frames, count, text);
+}
+
+static quantapdf_status builtin_edit_redact(void *edit, int pages,
+    const quantapdf_pdf_redaction *regions, size_t count,
+    const struct quantapdf_qpdf_page_limits *limits, unsigned char **data, size_t *size)
+{
+    return quantapdf_qpdf_redact(edit, pages, regions, count, limits, data, size);
+}
+
+static quantapdf_status builtin_prepare_redaction(void *edit, void **out_copy)
+{
+    quantapdf_qpdf_edit *copy = NULL;
+    quantapdf_status status = quantapdf_qpdf_prepare_redaction(edit, &copy);
+    *out_copy = copy;
+    return status;
+}
+
 static const quantapdf_backend_edit_ops builtin_edit_ops = {
+    .prepare_redaction = builtin_prepare_redaction,
+    .redact = builtin_edit_redact,
+    .page_count = builtin_edit_page_count,
+    .detect_paragraphs = builtin_detect_paragraphs,
     .content = builtin_edit_content,
     .snapshot = builtin_edit_snapshot,
     .form_snapshot = builtin_edit_form_snapshot,

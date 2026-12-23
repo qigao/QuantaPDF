@@ -116,7 +116,16 @@ quantapdf_status installed_cjk_fonts::find(std::string_view family,bool bold,ttf
             return QUANTAPDF_ERROR_BACKEND;
     }
     auto status=ttf_font_face::from_outline_tables(tables[0],tables[1],tables[2],tables[3],tables[4],&entry.face);
-    if(status==QUANTAPDF_OK)face=&entry.face;
+    if(status==QUANTAPDF_OK) {
+        // Lack of embedding permission never disables local rendering.
+        unsigned char flags[2]{};
+        auto os2=tag("OS/2");
+        auto length=GetFontData(selected.dc,os2,0,nullptr,0);
+        if(length!=GDI_ERROR && length>=78u &&
+           GetFontData(selected.dc,os2,8,flags,sizeof(flags))==sizeof(flags))
+            entry.face.fs_type=uint16_t(flags[0]*256u+flags[1]);
+        face=&entry.face;
+    }
     return status;
 }
 }

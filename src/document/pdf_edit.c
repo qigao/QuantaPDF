@@ -1,11 +1,13 @@
 #include "document/document_internal.h"
 #include "core/output_internal.h"
 #include "backend/builtin_native_page.h"
+#include "render/native_backend_rgb_v1.h"
 #include "pdf_edit_internal.h"
 #include "composer/composer_internal.h"
 
 #include <math.h>
 #include <stdlib.h>
+#include <string.h>
 
 quantapdf_status quantapdf_pdf_edit_begin(
     quantapdf_document *source,
@@ -174,17 +176,177 @@ quantapdf_status quantapdf_pdf_edit_reflow_text(
     const char *text_utf8, const quantapdf_composer *fonts,
     const quantapdf_composer_embedded_text_options *options)
 {
-    if (!edit || page_index < 0 || !frames || !frame_count || !text_utf8 ||
+    const quantapdf_pdf_flow_page page = {page_index, frames, frame_count};
+    return quantapdf_pdf_edit_reflow_pages(edit, &page, 1, text_utf8, fonts, options);
+}
+
+quantapdf_status quantapdf_pdf_edit_reflow_pages(
+    quantapdf_pdf_edit *edit, const quantapdf_pdf_flow_page *pages, size_t page_count,
+    const char *text_utf8, const quantapdf_composer *fonts,
+    const quantapdf_composer_embedded_text_options *options)
+{
+    if (!edit || !pages || !page_count || !text_utf8 ||
         !quantapdf_embedded_style_valid_internal(fonts, options) || !options->wrap)
         return QUANTAPDF_ERROR_ARGUMENT;
     if (options->struct_size >= QUANTAPDF_COMPOSER_EMBEDDED_TEXT_OPTIONS_V2_MIN_SIZE &&
         options->graphics_state_id != 0u)
         return QUANTAPDF_ERROR_UNSUPPORTED;
     const quantapdf_backend_paragraph paragraph = {
-        frames, frame_count, text_utf8, &fonts->ir.resources.fonts[options->font_id - 1u], options};
+        .pages=pages, .page_count=page_count, .text=text_utf8,
+        .font=&fonts->ir.resources.fonts[options->font_id - 1u], .options=options};
     const quantapdf_backend_content_request request = {
         .action = QUANTAPDF_CONTENT_REFLOW, .paragraph = &paragraph};
-    return edit->ops->content(edit->backend, page_index, &request);
+    return edit->ops->content(edit->backend, pages[0].page_index, &request);
+}
+
+quantapdf_status quantapdf_pdf_edit_detect_paragraphs(
+    quantapdf_pdf_edit *edit, int page_index,
+    quantapdf_pdf_paragraph_frame **out_frames, size_t *out_count, char **out_utf8)
+{
+    if (out_frames) *out_frames = NULL;
+    if (out_count) *out_count = 0;
+    if (out_utf8) *out_utf8 = NULL;
+    if (!edit || page_index < 0 || !out_frames || !out_count || !out_utf8)
+        return QUANTAPDF_ERROR_ARGUMENT;
+    return edit->ops->detect_paragraphs(
+        edit->backend, page_index, out_frames, out_count, out_utf8);
+}
+
+/* Cover both the renderer's DPI grid and the final image stretched to the
+ * page edges. Fractional page dimensions can make these grids differ by a
+ * sample. Include a guard pixel outside each edge for rounding. */
+static size_t mask_edge(double point,double extent,size_t pixels,float dpi,int upper)
+{
+    const double device=point*dpi/72.0;
+    const double image=point/extent*(double)pixels;
+    double edge=upper?ceil(fmax(device,image))+1.0:floor(fmin(device,image))-1.0;
+    if(edge<=0.0)return 0;
+    if(edge>=(double)pixels)return pixels;
+    return (size_t)edge;
+}
+
+static quantapdf_status redact_page(
+    quantapdf_context *context,void *backend,int page_index,const quantapdf_pdf_redaction *regions,
+    size_t region_count,float dpi,quantapdf_composer *composer)
+{
+    quantapdf_context_lease_internal lease={0};
+    quantapdf_ir_raster_image image={0};
+    quantapdf_backend_bitmap rgb={0};
+    double width=0,height=0;
+    quantapdf_status status=quantapdf_context_lease_acquire_internal(context,&lease);
+    if(status!=QUANTAPDF_OK)return status;
+    status=quantapdf_native_render_edit_page(backend,page_index,dpi,&lease,&width,&height,&image);
+    quantapdf_context_lease_drop_internal(&lease);
+    if(status!=QUANTAPDF_OK)goto cleanup;
+    if(!(width>0 && height>0)) {
+        status=QUANTAPDF_ERROR_UNSUPPORTED;
+        goto cleanup;
+    }
+    for(size_t i=0;i<region_count;++i) {
+        if(regions[i].page_index!=page_index)continue;
+        const quantapdf_rect r=regions[i].bounds;
+        if(!(r.x0>=0 && r.y0>=0 && r.x0<r.x1 && r.y0<r.y1 && r.x1<=width && r.y1<=height)) {
+            status=QUANTAPDF_ERROR_ARGUMENT;
+            goto cleanup;
+        }
+        const size_t x0=mask_edge(r.x0,width,image.width,dpi,0);
+        const size_t x1=mask_edge(r.x1,width,image.width,dpi,1);
+        const size_t y0=mask_edge(r.y0,height,image.height,dpi,0);
+        const size_t y1=mask_edge(r.y1,height,image.height,dpi,1);
+        for(size_t y=y0;y<y1;++y) {
+            unsigned char *row=image.pixels+y*image.stride;
+            for(size_t x=x0;x<x1;++x) {
+                memset(row+4u*x,0,3);
+                row[4u*x+3u]=255;
+            }
+        }
+    }
+    status=quantapdf_native_rgba_to_backend_rgb_v1(
+        &image,quantapdf_native_default_limits.raster.max_pixels,&rgb);
+    if(status!=QUANTAPDF_OK)goto cleanup;
+    const quantapdf_composer_page_options page={sizeof(page),(float)width,(float)height,0xffffffffu};
+    const quantapdf_composer_raster raster={sizeof(raster),QUANTAPDF_COMPOSER_RASTER_RGB24,
+        (uint32_t)rgb.width,(uint32_t)rgb.height,(size_t)rgb.stride,rgb.data,rgb.size};
+    const quantapdf_rect bounds={0,0,page.width_points,page.height_points};
+    const quantapdf_composer_image_options fit={QUANTAPDF_COMPOSER_IMAGE_FIT_STRETCH,0};
+    size_t index=0;
+    quantapdf_composer_image_id id=0;
+    status=quantapdf_composer_add_page(composer,&page,&index);
+    if(status!=QUANTAPDF_OK)goto cleanup;
+    /* The opaque full-page raster already contains the paper color. */
+    composer->ir.pages[index].suppress_background=1;
+    status=quantapdf_composer_add_raster(composer,&raster,&id);
+    if(status==QUANTAPDF_OK)status=quantapdf_composer_draw_image(composer,index,id,&bounds,&fit);
+cleanup:
+    free(rgb.data);
+    quantapdf_ir_raster_image_dispose(&image);
+    return status;
+}
+
+static quantapdf_status redaction_pages(quantapdf_pdf_edit *edit,
+    const quantapdf_pdf_redaction *regions,size_t region_count,int *count)
+{
+    if(!edit || !regions || !region_count)
+        return QUANTAPDF_ERROR_ARGUMENT;
+    const size_t max_regions=1024u;
+    if(region_count>max_regions)return QUANTAPDF_ERROR_UNSUPPORTED;
+    quantapdf_status status=edit->ops->page_count(edit->backend,count);
+    if(status!=QUANTAPDF_OK)return status;
+    for(size_t i=0;i<region_count;++i)
+        if(regions[i].page_index<0 || regions[i].page_index>=*count)
+            return QUANTAPDF_ERROR_ARGUMENT;
+    return QUANTAPDF_OK;
+}
+
+quantapdf_status quantapdf_pdf_edit_export_redacted(
+    quantapdf_pdf_edit *edit,const quantapdf_pdf_redaction *regions,
+    size_t region_count,quantapdf_output **out_output)
+{
+    if(!out_output)return QUANTAPDF_ERROR_ARGUMENT;
+    *out_output=NULL;
+    int count=0;
+    quantapdf_status status=redaction_pages(edit,regions,region_count,&count);
+    if(status!=QUANTAPDF_OK)return status;
+    quantapdf_output *output=NULL;
+    status=quantapdf_output_create_internal(edit->context,&output);
+    if(status!=QUANTAPDF_OK)return status;
+    void *copy=NULL;
+    status=edit->ops->prepare_redaction(edit->backend,&copy);
+    if(status==QUANTAPDF_OK)
+        status=edit->ops->redact(copy?copy:edit->backend,count,regions,region_count,
+            &quantapdf_native_default_limits.source,&output->data,&output->size);
+    if(copy)edit->ops->drop(copy);
+    if(status!=QUANTAPDF_OK) {
+        quantapdf_drop_output(output);
+        return status;
+    }
+    *out_output=output;
+    return QUANTAPDF_OK;
+}
+
+quantapdf_status quantapdf_pdf_edit_export_redacted_raster(
+    quantapdf_pdf_edit *edit,const quantapdf_pdf_redaction *regions,
+    size_t region_count,float dpi,quantapdf_output **out_output)
+{
+    if(!out_output)return QUANTAPDF_ERROR_ARGUMENT;
+    *out_output=NULL;
+    if(!isfinite(dpi) || dpi<=0)return QUANTAPDF_ERROR_ARGUMENT;
+    int count=0;
+    quantapdf_status status=redaction_pages(edit,regions,region_count,&count);
+    if(status!=QUANTAPDF_OK)return status;
+    /* The destination receives only page dimensions and opaque RGB bytes.
+     * No source PDF object, attachment, metadata or text is copied. */
+    quantapdf_composer *composer=NULL;
+    status=quantapdf_composer_create_with_context(edit->context,NULL,&composer);
+    if(status!=QUANTAPDF_OK)return status;
+    void *copy=NULL;
+    status=edit->ops->prepare_redaction(edit->backend,&copy);
+    for(int i=0;i<count && status==QUANTAPDF_OK;++i)
+        status=redact_page(edit->context,copy?copy:edit->backend,i,regions,region_count,dpi,composer);
+    if(copy)edit->ops->drop(copy);
+    if(status==QUANTAPDF_OK)status=quantapdf_composer_finish(composer,out_output);
+    quantapdf_drop_composer(composer);
+    return status;
 }
 
 quantapdf_status quantapdf_pdf_edit_snapshot(

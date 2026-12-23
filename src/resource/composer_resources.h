@@ -93,6 +93,9 @@ typedef struct quantapdf_mask_transfer {
     size_t instruction_offset, instruction_count;
 } quantapdf_mask_transfer;
 
+/* Includes the root and all expanded references, even shared subgraphs. */
+#define QUANTAPDF_CLIP_MAX_VISITS 1024u
+
 typedef struct quantapdf_composer_clip_state {
     quantapdf_composer_clip_kind_internal kind;
     quantapdf_composer_path_command *commands;

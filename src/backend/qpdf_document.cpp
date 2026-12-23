@@ -98,13 +98,14 @@ class quantapdf_qpdf_snapshot_fault_pipeline final : public Pipeline {
     size_t writes = 0;
 };
 
-static quantapdf_status quantapdf_qpdf_write_memory(
+quantapdf_status quantapdf_qpdf_write_memory(
     QPDF& pdf,
     unsigned char **out_data,
     size_t *out_size,
-    int *test_fault = nullptr)
+    int *test_fault,const char *minimum_version)
 {
     QPDFWriter writer(pdf);
+    if(minimum_version)writer.setMinimumPDFVersion(minimum_version);
     writer.setDeterministicID(true);
     writer.setObjectStreamMode(qpdf_o_disable);
     writer.setStreamDataMode(qpdf_s_preserve);
@@ -6065,7 +6066,7 @@ static quantapdf_status quantapdf_qpdf_flatten_validate_page_contents(
 static quantapdf_status quantapdf_qpdf_flatten_validate_raw_page_tree(
     QPDFObjectHandle node,
     std::set<QPDFObjGen> *seen,
-    size_t depth)
+    size_t depth,bool *has_annotations=nullptr)
 {
     if (depth > 256u || !node.isDictionary() || !node.isIndirect() ||
         !seen->insert(node.getObjGen()).second)
@@ -6078,6 +6079,7 @@ static quantapdf_status quantapdf_qpdf_flatten_validate_raw_page_tree(
         return QUANTAPDF_ERROR_FORMAT;
     if (type.getName() == "/Page") {
         QPDFObjectHandle annotations = node.getKey("/Annots");
+        if(has_annotations && annotations.isArray())*has_annotations=true;
         return annotations.isNull() || annotations.isArray() ?
             QUANTAPDF_OK : QUANTAPDF_ERROR_FORMAT;
     }
@@ -6090,7 +6092,7 @@ static quantapdf_status quantapdf_qpdf_flatten_validate_raw_page_tree(
     for (int index = 0; index < count; ++index) {
         quantapdf_status const status =
             quantapdf_qpdf_flatten_validate_raw_page_tree(
-                kids.getArrayItem(index), seen, depth + 1u);
+                kids.getArrayItem(index), seen, depth + 1u,has_annotations);
         if (status != QUANTAPDF_OK)
             return status;
     }
@@ -6189,6 +6191,249 @@ static bool quantapdf_qpdf_flatten_initial_warnings_are_safe(QPDF& pdf)
     return true;
 }
 
+// Work only on a private graph. The public flatten operation preserves
+// unrelated annotations. A redacted copy can omit verified nonpainting links.
+static quantapdf_status quantapdf_qpdf_flatten_pages(
+    QPDF *pdf,uint32_t flags,bool redaction)
+{
+    quantapdf_status const security_status =
+        quantapdf_qpdf_flatten_security(*pdf);
+    if (security_status != QUANTAPDF_OK)
+        return security_status;
+    std::set<QPDFObjGen> raw_page_nodes;
+    quantapdf_status const raw_page_status =
+        quantapdf_qpdf_flatten_validate_raw_page_tree(
+            pdf->getRoot().getKey("/Pages"),
+            &raw_page_nodes,
+            1u);
+    if (raw_page_status != QUANTAPDF_OK)
+        return raw_page_status;
+    auto const& pages = pdf->getAllPages();
+    (void)pdf->getAllObjects();
+    if (!quantapdf_qpdf_flatten_initial_warnings_are_safe(*pdf))
+        return QUANTAPDF_ERROR_FORMAT;
+
+    std::vector<quantapdf_qpdf_flatten_page> plans;
+    std::vector<QPDFObjectHandle> all_annotations;
+    std::set<QPDFObjGen> annotation_identities;
+    std::set<QPDFObjGen> selected_identities;
+    std::set<QPDFObjGen> selected_widgets;
+    bool const want_annotations =
+        (flags & QUANTAPDF_FLATTEN_ANNOTATIONS) != 0u;
+    bool const want_widgets =
+        (flags & QUANTAPDF_FLATTEN_WIDGETS) != 0u;
+
+    for (QPDFObjectHandle const& page : pages) {
+        quantapdf_qpdf_flatten_page plan;
+        plan.page = page;
+        QPDFObjectHandle annotations = page.getKey("/Annots");
+        if (annotations.isNull())
+            continue;
+        if (!annotations.isArray())
+            return QUANTAPDF_ERROR_FORMAT;
+        int const count = annotations.getArrayNItems();
+        for (int index = 0; index < count; ++index) {
+            QPDFObjectHandle annotation = annotations.getArrayItem(index);
+            if(redaction && annotation.isDictionary()) {
+                auto type=annotation.getKey("/Subtype");
+                if(type.isNameAndEquals("/Link")) {
+                    auto status=quantapdf_qpdf_flatten_neutral_link(annotation);
+                    if(status!=QUANTAPDF_OK)return status;
+                    continue;
+                }
+                if(!type.isName())return QUANTAPDF_ERROR_FORMAT;
+                if(!type.isNameAndEquals("/Widget"))return QUANTAPDF_ERROR_UNSUPPORTED;
+            }
+            if (!annotation.isDictionary() || !annotation.isIndirect())
+                return QUANTAPDF_ERROR_FORMAT;
+            if (!annotation_identities.insert(
+                    annotation.getObjGen()).second)
+                return QUANTAPDF_ERROR_FORMAT;
+            all_annotations.push_back(annotation);
+            QPDFObjectHandle subtype_object = annotation.getKey("/Subtype");
+            if (!subtype_object.isName())
+                return QUANTAPDF_ERROR_FORMAT;
+            std::string const subtype = subtype_object.getName();
+            bool const widget = subtype == "/Widget";
+            bool const structural =
+                subtype == "/Link" || subtype == "/Popup";
+            bool selected = widget ? want_widgets :
+                (want_annotations && !structural);
+            if (want_annotations && !widget && !structural &&
+                !quantapdf_qpdf_flatten_supported_annotation(subtype))
+                return QUANTAPDF_ERROR_UNSUPPORTED;
+            if (selected) {
+                if (widget) {
+                    QPDFObjectHandle owner = annotation.getKey("/P");
+                    if (!owner.isNull() &&
+                        !quantapdf_qpdf_same_object(owner, page))
+                        return QUANTAPDF_ERROR_FORMAT;
+                }
+                QPDFObjectHandle appearance;
+                quantapdf_status const status =
+                    quantapdf_qpdf_flatten_appearance(
+                        *pdf, annotation, &appearance);
+                if (status != QUANTAPDF_OK)
+                    return status;
+                selected_identities.insert(annotation.getObjGen());
+                if (widget)
+                    selected_widgets.insert(annotation.getObjGen());
+                plan.selected.push_back({annotation, appearance});
+            } else {
+                plan.survivors.push_back(annotation);
+            }
+        }
+        if (plan.selected.empty()) {
+            if(redaction)plan.page.removeKey("/Annots");
+            continue;
+        }
+
+        for (int index = 0; index < count; ++index) {
+            QPDFObjectHandle annotation = annotations.getArrayItem(index);
+            QPDFObjectHandle subtype_object = annotation.getKey("/Subtype");
+            if (!subtype_object.isName())
+                return QUANTAPDF_ERROR_FORMAT;
+            std::string const subtype = subtype_object.getName();
+            if (subtype == "/Link") {
+                if(redaction)continue;
+                quantapdf_status const status =
+                    quantapdf_qpdf_flatten_neutral_link(annotation);
+                if (status != QUANTAPDF_OK)
+                    return status;
+            } else if ((subtype == "/Widget" && !want_widgets) ||
+                       (subtype != "/Widget" && subtype != "/Popup" &&
+                        !want_annotations)) {
+                return QUANTAPDF_ERROR_UNSUPPORTED;
+            }
+        }
+        quantapdf_status const contents_status =
+            quantapdf_qpdf_flatten_validate_page_contents(*pdf, page);
+        if (contents_status != QUANTAPDF_OK)
+            return contents_status;
+        QPDFPageObjectHelper page_helper(page);
+        QPDFObjectHandle resources =
+            page_helper.getAttribute("/Resources", false);
+        if (!resources.isNull() && !resources.isDictionary())
+            return QUANTAPDF_ERROR_FORMAT;
+        QPDFObjectHandle rotate = page_helper.getAttribute("/Rotate", false);
+        if (!rotate.isNull()) {
+            if (!rotate.isInteger())
+                return QUANTAPDF_ERROR_FORMAT;
+            long long const value = rotate.getIntValue();
+            if (value < INT_MIN || value > INT_MAX || value % 90 != 0)
+                return QUANTAPDF_ERROR_FORMAT;
+            plan.rotate = static_cast<int>(value);
+        }
+        plans.push_back(std::move(plan));
+    }
+
+    if (!plans.empty()) {
+        if (!pdf->getRoot().getKey("/StructTreeRoot").isNull())
+            return QUANTAPDF_ERROR_UNSUPPORTED;
+    }
+
+    for (QPDFObjectHandle const& annotation : all_annotations) {
+        for (char const *key : {"/Popup", "/IRT"}) {
+            QPDFObjectHandle target = annotation.getKey(key);
+            if ((selected_identities.count(annotation.getObjGen()) != 0u &&
+                 !target.isNull()) ||
+                quantapdf_qpdf_flatten_points_to_selected(
+                    target, selected_identities))
+                return QUANTAPDF_ERROR_UNSUPPORTED;
+        }
+        QPDFObjectHandle subtype = annotation.getKey("/Subtype");
+        if (subtype.isName() && subtype.getName() == "/Popup" &&
+            quantapdf_qpdf_flatten_points_to_selected(
+                annotation.getKey("/Parent"), selected_identities))
+            return QUANTAPDF_ERROR_UNSUPPORTED;
+    }
+
+    quantapdf_qpdf_flatten_form_plan form_plan;
+    if (want_widgets) {
+        quantapdf_status const form_status =
+            quantapdf_qpdf_flatten_plan_form(
+                *pdf, selected_widgets, &form_plan);
+        if (form_status != QUANTAPDF_OK)
+            return form_status;
+    }
+
+    for (auto& plan : plans) {
+        QPDFPageObjectHelper page_helper(plan.page);
+        QPDFObjectHandle resources =
+            page_helper.getAttribute("/Resources", true);
+        if (resources.isNull()) {
+            resources = QPDFObjectHandle::newDictionary();
+            plan.page.replaceKey("/Resources", resources);
+        }
+        QPDFObjectHandle xobjects = resources.getKey("/XObject");
+        if (xobjects.isNull()) {
+            xobjects = QPDFObjectHandle::newDictionary();
+            resources.replaceKey("/XObject", xobjects);
+        } else {
+            if (!xobjects.isDictionary())
+                return QUANTAPDF_ERROR_FORMAT;
+            xobjects = xobjects.shallowCopy();
+            resources.replaceKey("/XObject", xobjects);
+        }
+
+        std::map<QPDFObjGen, std::string> aliases;
+        int next_alias = 0;
+        std::string content;
+        for (auto const& item : plan.selected) {
+            QPDFObjGen const identity = item.appearance.getObjGen();
+            auto alias = aliases.find(identity);
+            if (alias == aliases.end()) {
+                std::string const name =
+                    resources.getUniqueResourceName("/EPB", next_alias);
+                xobjects.replaceKey(name, item.appearance);
+                alias = aliases.emplace(identity, name).first;
+                ++next_alias;
+            }
+            QPDFAnnotationObjectHelper annotation(item.annotation);
+            std::string const placement =
+                annotation.getPageContentForAppearance(
+                    alias->second, plan.rotate, 0, 0);
+            if (placement.empty())
+                return QUANTAPDF_ERROR_UNSUPPORTED;
+            content += placement;
+        }
+        if (plan.survivors.empty()) {
+            plan.page.removeKey("/Annots");
+        } else {
+            plan.page.replaceKey(
+                "/Annots", QPDFObjectHandle::newArray(plan.survivors));
+        }
+        page_helper.addPageContents(pdf->newStream("q\n"), true);
+        page_helper.addPageContents(
+            pdf->newStream("\nQ\n" + content), false);
+    }
+
+    for (auto& change : form_plan.changes) {
+        if (change.children.empty()) {
+            change.field.removeKey("/Kids");
+        } else {
+            change.field.replaceKey(
+                "/Kids", QPDFObjectHandle::newArray(change.children));
+        }
+    }
+    if (!selected_widgets.empty()) {
+        if (form_plan.roots.empty()) {
+            pdf->getRoot().removeKey("/AcroForm");
+        } else {
+            form_plan.acroform.replaceKey(
+                "/Fields", QPDFObjectHandle::newArray(form_plan.roots));
+            if (form_plan.has_calculation_order) {
+                form_plan.acroform.replaceKey(
+                    "/CO",
+                    QPDFObjectHandle::newArray(
+                        form_plan.calculation_order));
+            }
+        }
+    }
+
+    return QUANTAPDF_OK;
+}
+
 extern "C" quantapdf_status quantapdf_qpdf_flatten_interactive(
     quantapdf_qpdf_document *document,
     uint32_t flags,
@@ -6215,228 +6460,8 @@ extern "C" quantapdf_status quantapdf_qpdf_flatten_interactive(
             reinterpret_cast<char const *>(document->source_data),
             document->source_size,
             document->password);
-        quantapdf_status const security_status =
-            quantapdf_qpdf_flatten_security(*pdf);
-        if (security_status != QUANTAPDF_OK)
-            return security_status;
-        std::set<QPDFObjGen> raw_page_nodes;
-        quantapdf_status const raw_page_status =
-            quantapdf_qpdf_flatten_validate_raw_page_tree(
-                pdf->getRoot().getKey("/Pages"),
-                &raw_page_nodes,
-                1u);
-        if (raw_page_status != QUANTAPDF_OK)
-            return raw_page_status;
-        auto const& pages = pdf->getAllPages();
-        (void)pdf->getAllObjects();
-        if (!quantapdf_qpdf_flatten_initial_warnings_are_safe(*pdf))
-            return QUANTAPDF_ERROR_FORMAT;
-
-        std::vector<quantapdf_qpdf_flatten_page> plans;
-        std::vector<QPDFObjectHandle> all_annotations;
-        std::set<QPDFObjGen> annotation_identities;
-        std::set<QPDFObjGen> selected_identities;
-        std::set<QPDFObjGen> selected_widgets;
-        bool const want_annotations =
-            (flags & QUANTAPDF_FLATTEN_ANNOTATIONS) != 0u;
-        bool const want_widgets =
-            (flags & QUANTAPDF_FLATTEN_WIDGETS) != 0u;
-
-        for (QPDFObjectHandle const& page : pages) {
-            quantapdf_qpdf_flatten_page plan;
-            plan.page = page;
-            QPDFObjectHandle annotations = page.getKey("/Annots");
-            if (annotations.isNull())
-                continue;
-            if (!annotations.isArray())
-                return QUANTAPDF_ERROR_FORMAT;
-            int const count = annotations.getArrayNItems();
-            for (int index = 0; index < count; ++index) {
-                QPDFObjectHandle annotation = annotations.getArrayItem(index);
-                if (!annotation.isDictionary() || !annotation.isIndirect())
-                    return QUANTAPDF_ERROR_FORMAT;
-                if (!annotation_identities.insert(
-                        annotation.getObjGen()).second)
-                    return QUANTAPDF_ERROR_FORMAT;
-                all_annotations.push_back(annotation);
-                QPDFObjectHandle subtype_object = annotation.getKey("/Subtype");
-                if (!subtype_object.isName())
-                    return QUANTAPDF_ERROR_FORMAT;
-                std::string const subtype = subtype_object.getName();
-                bool const widget = subtype == "/Widget";
-                bool const structural =
-                    subtype == "/Link" || subtype == "/Popup";
-                bool selected = widget ? want_widgets :
-                    (want_annotations && !structural);
-                if (want_annotations && !widget && !structural &&
-                    !quantapdf_qpdf_flatten_supported_annotation(subtype))
-                    return QUANTAPDF_ERROR_UNSUPPORTED;
-                if (selected) {
-                    if (widget) {
-                        QPDFObjectHandle owner = annotation.getKey("/P");
-                        if (!owner.isNull() &&
-                            !quantapdf_qpdf_same_object(owner, page))
-                            return QUANTAPDF_ERROR_FORMAT;
-                    }
-                    QPDFObjectHandle appearance;
-                    quantapdf_status const status =
-                        quantapdf_qpdf_flatten_appearance(
-                            *pdf, annotation, &appearance);
-                    if (status != QUANTAPDF_OK)
-                        return status;
-                    selected_identities.insert(annotation.getObjGen());
-                    if (widget)
-                        selected_widgets.insert(annotation.getObjGen());
-                    plan.selected.push_back({annotation, appearance});
-                } else {
-                    plan.survivors.push_back(annotation);
-                }
-            }
-            if (plan.selected.empty())
-                continue;
-
-            for (int index = 0; index < count; ++index) {
-                QPDFObjectHandle annotation = annotations.getArrayItem(index);
-                QPDFObjectHandle subtype_object = annotation.getKey("/Subtype");
-                if (!subtype_object.isName())
-                    return QUANTAPDF_ERROR_FORMAT;
-                std::string const subtype = subtype_object.getName();
-                if (subtype == "/Link") {
-                    quantapdf_status const status =
-                        quantapdf_qpdf_flatten_neutral_link(annotation);
-                    if (status != QUANTAPDF_OK)
-                        return status;
-                } else if ((subtype == "/Widget" && !want_widgets) ||
-                           (subtype != "/Widget" && subtype != "/Popup" &&
-                            !want_annotations)) {
-                    return QUANTAPDF_ERROR_UNSUPPORTED;
-                }
-            }
-            quantapdf_status const contents_status =
-                quantapdf_qpdf_flatten_validate_page_contents(*pdf, page);
-            if (contents_status != QUANTAPDF_OK)
-                return contents_status;
-            QPDFPageObjectHelper page_helper(page);
-            QPDFObjectHandle resources =
-                page_helper.getAttribute("/Resources", false);
-            if (!resources.isNull() && !resources.isDictionary())
-                return QUANTAPDF_ERROR_FORMAT;
-            QPDFObjectHandle rotate = page_helper.getAttribute("/Rotate", false);
-            if (!rotate.isNull()) {
-                if (!rotate.isInteger())
-                    return QUANTAPDF_ERROR_FORMAT;
-                long long const value = rotate.getIntValue();
-                if (value < INT_MIN || value > INT_MAX || value % 90 != 0)
-                    return QUANTAPDF_ERROR_FORMAT;
-                plan.rotate = static_cast<int>(value);
-            }
-            plans.push_back(std::move(plan));
-        }
-
-        if (!plans.empty()) {
-            if (!pdf->getRoot().getKey("/StructTreeRoot").isNull())
-                return QUANTAPDF_ERROR_UNSUPPORTED;
-        }
-
-        for (QPDFObjectHandle const& annotation : all_annotations) {
-            for (char const *key : {"/Popup", "/IRT"}) {
-                QPDFObjectHandle target = annotation.getKey(key);
-                if ((selected_identities.count(annotation.getObjGen()) != 0u &&
-                     !target.isNull()) ||
-                    quantapdf_qpdf_flatten_points_to_selected(
-                        target, selected_identities))
-                    return QUANTAPDF_ERROR_UNSUPPORTED;
-            }
-            QPDFObjectHandle subtype = annotation.getKey("/Subtype");
-            if (subtype.isName() && subtype.getName() == "/Popup" &&
-                quantapdf_qpdf_flatten_points_to_selected(
-                    annotation.getKey("/Parent"), selected_identities))
-                return QUANTAPDF_ERROR_UNSUPPORTED;
-        }
-
-        quantapdf_qpdf_flatten_form_plan form_plan;
-        if (want_widgets) {
-            quantapdf_status const form_status =
-                quantapdf_qpdf_flatten_plan_form(
-                    *pdf, selected_widgets, &form_plan);
-            if (form_status != QUANTAPDF_OK)
-                return form_status;
-        }
-
-        for (auto& plan : plans) {
-            QPDFPageObjectHelper page_helper(plan.page);
-            QPDFObjectHandle resources =
-                page_helper.getAttribute("/Resources", true);
-            if (resources.isNull()) {
-                resources = QPDFObjectHandle::newDictionary();
-                plan.page.replaceKey("/Resources", resources);
-            }
-            QPDFObjectHandle xobjects = resources.getKey("/XObject");
-            if (xobjects.isNull()) {
-                xobjects = QPDFObjectHandle::newDictionary();
-                resources.replaceKey("/XObject", xobjects);
-            } else {
-                if (!xobjects.isDictionary())
-                    return QUANTAPDF_ERROR_FORMAT;
-                xobjects = xobjects.shallowCopy();
-                resources.replaceKey("/XObject", xobjects);
-            }
-
-            std::map<QPDFObjGen, std::string> aliases;
-            int next_alias = 0;
-            std::string content;
-            for (auto const& item : plan.selected) {
-                QPDFObjGen const identity = item.appearance.getObjGen();
-                auto alias = aliases.find(identity);
-                if (alias == aliases.end()) {
-                    std::string const name =
-                        resources.getUniqueResourceName("/EPB", next_alias);
-                    xobjects.replaceKey(name, item.appearance);
-                    alias = aliases.emplace(identity, name).first;
-                    ++next_alias;
-                }
-                QPDFAnnotationObjectHelper annotation(item.annotation);
-                std::string const placement =
-                    annotation.getPageContentForAppearance(
-                        alias->second, plan.rotate, 0, 0);
-                if (placement.empty())
-                    return QUANTAPDF_ERROR_UNSUPPORTED;
-                content += placement;
-            }
-            if (plan.survivors.empty()) {
-                plan.page.removeKey("/Annots");
-            } else {
-                plan.page.replaceKey(
-                    "/Annots", QPDFObjectHandle::newArray(plan.survivors));
-            }
-            page_helper.addPageContents(pdf->newStream("q\n"), true);
-            page_helper.addPageContents(
-                pdf->newStream("\nQ\n" + content), false);
-        }
-
-        for (auto& change : form_plan.changes) {
-            if (change.children.empty()) {
-                change.field.removeKey("/Kids");
-            } else {
-                change.field.replaceKey(
-                    "/Kids", QPDFObjectHandle::newArray(change.children));
-            }
-        }
-        if (!selected_widgets.empty()) {
-            if (form_plan.roots.empty()) {
-                pdf->getRoot().removeKey("/AcroForm");
-            } else {
-                form_plan.acroform.replaceKey(
-                    "/Fields", QPDFObjectHandle::newArray(form_plan.roots));
-                if (form_plan.has_calculation_order) {
-                    form_plan.acroform.replaceKey(
-                        "/CO",
-                        QPDFObjectHandle::newArray(
-                            form_plan.calculation_order));
-                }
-            }
-        }
-
+        const auto prepared=quantapdf_qpdf_flatten_pages(pdf.get(),flags,false);
+        if(prepared!=QUANTAPDF_OK)return prepared;
         quantapdf_status const status = quantapdf_qpdf_write_memory(
             *pdf, out_data, out_size);
         if (status != QUANTAPDF_OK)
@@ -6695,7 +6720,72 @@ extern "C" quantapdf_status quantapdf_qpdf_edit_content(
     auto status = quantapdf_qpdf_borrow_edit(edit, &pdf);
     if (status != QUANTAPDF_OK)
         return status;
-    return quantapdf_qpdf_page_content(*pdf, page_index, *request);
+    return quantapdf_qpdf_page_content(*edit, *pdf, page_index, *request);
+}
+
+extern "C" quantapdf_status quantapdf_qpdf_edit_page_count(
+    quantapdf_qpdf_edit *edit,int *count)
+{
+    if(edit->rollback_failed)return QUANTAPDF_ERROR_STATE;
+    quantapdf_qpdf_document view={};
+    view.pdf=edit->pdf;
+    view.source_size=edit->source_bytes.size();
+    return quantapdf_qpdf_page_count(&view,count);
+}
+
+extern "C" quantapdf_status quantapdf_qpdf_prepare_redaction(
+    quantapdf_qpdf_edit *edit,quantapdf_qpdf_edit **out_copy)
+{
+    *out_copy=nullptr;
+    QPDF *source;
+    auto status=quantapdf_qpdf_borrow_edit(edit,&source);
+    if(status!=QUANTAPDF_OK)return status;
+    try {
+        auto root=source->getRoot();
+        auto render=root.getKey("/NeedsRendering");
+        auto form=root.getKey("/AcroForm");
+        if((!render.isNull() && !render.isBool()) || (!form.isNull() && !form.isDictionary()))
+            return QUANTAPDF_ERROR_FORMAT;
+        // A dynamic XFA document may contain only a placeholder page tree.
+        // Neither export is allowed to substitute that tree for the form.
+        if((render.isBool() && render.getBoolValue()) ||
+           (form.isDictionary() && !form.getKey("/XFA").isNull()))
+            return QUANTAPDF_ERROR_UNSUPPORTED;
+        bool annotations=false;
+        std::set<QPDFObjGen> seen;
+        status=quantapdf_qpdf_flatten_validate_raw_page_tree(
+            root.getKey("/Pages"),&seen,1,&annotations);
+        if(status!=QUANTAPDF_OK || !annotations)return status;
+        status=quantapdf_qpdf_flatten_security(*source);
+        if(status!=QUANTAPDF_OK)return status;
+
+        // Snapshot the current edit, including updated widget appearances.
+        // Only this private copy can acquire new content or lose annotations.
+        unsigned char *data=nullptr;
+        size_t size=0;
+        status=quantapdf_qpdf_write_memory(*source,&data,&size);
+        if(status!=QUANTAPDF_OK)return status;
+        std::unique_ptr<unsigned char,decltype(&std::free)> bytes(data,std::free);
+        auto copy=std::make_unique<quantapdf_qpdf_edit>();
+        copy->source_bytes.assign(data,data+size);
+        bytes.reset();
+        copy->pdf=QPDF::create();
+        copy->pdf->setAttemptRecovery(false);
+        copy->pdf->setSuppressWarnings(true);
+        copy->pdf->processMemoryFile("redaction view",
+            reinterpret_cast<const char*>(copy->source_bytes.data()),size);
+        status=quantapdf_qpdf_flatten_pages(copy->pdf.get(),QUANTAPDF_FLATTEN_WIDGETS,true);
+        if(status!=QUANTAPDF_OK)return status;
+        if(copy->pdf->anyWarnings())return QUANTAPDF_ERROR_FORMAT;
+        *out_copy=copy.release();
+        return QUANTAPDF_OK;
+    } catch(QPDFExc const& e) {
+        return quantapdf_status_from_qpdf(e);
+    } catch(std::bad_alloc const&) {
+        return QUANTAPDF_ERROR_NOMEM;
+    } catch(...) {
+        return QUANTAPDF_ERROR_BACKEND;
+    }
 }
 
 extern "C" quantapdf_status quantapdf_qpdf_edit_snapshot(
@@ -6997,6 +7087,19 @@ class quantapdf_qpdf_edit_transaction {
     std::vector<quantapdf_qpdf_edit_change> changes;
     bool committed = false;
 };
+
+void quantapdf_qpdf_publish_pages(quantapdf_qpdf_edit& edit,
+    std::vector<quantapdf_qpdf_page_change>& pages)
+{
+    quantapdf_qpdf_edit_transaction transaction(edit,2u*pages.size(),nullptr);
+    for(auto& update:pages) {
+        transaction.save(update.page,"/Resources");
+        transaction.save(update.page,"/Contents");
+        update.page.replaceKey("/Resources",update.resources);
+        update.page.replaceKey("/Contents",update.contents);
+    }
+    transaction.commit();
+}
 
 static bool quantapdf_qpdf_edit_live_form_contains(
     quantapdf_qpdf_edit_live_form_field const& field,

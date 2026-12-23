@@ -1,4 +1,4 @@
-# Public Native V10: bounded opaque gs + isolated DeviceRGB Group
+# Public Native V10 page groups and graphics states
 
 This is the **production Source V10 admission** needed for the pinned
 `tests/external_source_corpus/documents/pdfium.black-original-v1.pdf`,
@@ -16,28 +16,24 @@ provide output pixels or fallback.
 
 ## Exact opt-in /Group
 
-Only public V10 may observe Page `/Group`. It must be a dictionary with
-only `/Type`, `/S`, `/I`, `/K`, `/CS`. The qualified profile is:
-`/S /Transparency`, **explicit** `/I true`,
-`/K false` or omitted, `/CS /DeviceRGB`,
-and optional `/Type /Group`. Wrong types are FORMAT, semantic deviations
-UNSUPPORTED, with no bitmap, partial IR, color transform or alternative
-rendering path. The isolated, non-knockout group is observationally inert
-only because all admitted paint remains opaque Normal with no mask.
+The Page `/Group` dictionary accepts only `/Type`, `/S`, `/I`, `/K` and
+`/CS`. It requires `/S /Transparency`. The optional values are
+`/Type /Group`, `/K false`, `/CS /DeviceRGB` and a boolean `/I`.
+A top-level page rendered directly on the output medium is isolated
+regardless of `/I`. An omitted color space uses the native RGB device.
+This rule does not extend to nested Form groups. See
+[PDF Reference 1.7, page 558](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf#page=558).
+Wrong types return FORMAT and unsupported semantics return UNSUPPORTED
+without publishing partial output.
 
 ## Exact opt-in gs
 
-Only public V10 interprets the original `gs` operator with exactly one
-name and no pending PATH/Clip definition. Resolve that name from the
-effective bounded inherited Page `/Resources /ExtGState`, without
-implicit defaults for missing names or unqualified dictionary entries.
-Only documented members are admitted: optional `/Type /ExtGState`;
-`/CA` and `/ca` numeric **exactly 1.0**; `/BM /Normal`;
-`/SMask /None`; `/AIS false`; `/OP false` and `/op false`;
-`/OPM 0`. Unknown members, transparency, overprint, multiply,
-soft masks, altered rendering intent, external fonts, and other effects
-fail closed before any C11 raster work. This is an **opaque GS no-op**,
-not general `ExtGState` support.
+The original `gs` operator takes exactly one name resolved from the
+effective bounded inherited Page `/Resources /ExtGState`. The external
+sample uses opaque Normal paint. The current regression set also checks
+independent fill and stroke alpha and Multiply. Unknown entries, overprint,
+invalid alpha and the incomplete soft mask in the negative fixtures fail
+before publishing pixels.
 
 Tests require the exact unchanged external PDF to render 612×792
 **all black RGB8** at 72 DPI, repeat identity/retained owner lifetime,

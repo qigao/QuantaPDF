@@ -471,17 +471,18 @@ Level descend(Obj form,const Obj& page_resources,Graphics& state,size_t& remaini
     return {scope,std::string(data.begin(),data.end()),{}};
 }
 
-void reflow(QPDF& pdf,quantapdf_qpdf_page_geometry& page,const Request& request,
-            Level& root,QPDF& parser)
-{
-    const auto& p=*request.paragraph;
-    // Bound the worst case of one matrix and one show per input byte.
-    constexpr size_t tokens_per_line=9u;
-    require(p.frame_count<=quantapdf_edit_max_streams &&
-            std::strlen(p.text)<=max_tokens/tokens_per_line,QUANTAPDF_ERROR_UNSUPPORTED);
+struct FlowPage {
+    quantapdf_qpdf_page_geometry page{};
+    Level root;
     Selection plan;
-    for(size_t i=0;i<p.frame_count;++i) {
-        const auto& frame=p.frames[i];
+};
+
+void resolve_page(FlowPage& entry,const quantapdf_pdf_flow_page& group,
+                  size_t offset,const Request& request,QPDF& parser,size_t& remaining)
+{
+    auto& [page,root,plan]=entry;
+    for(size_t i=0;i<group.frame_count;++i) {
+        const auto& frame=group.frames[i];
         const auto& path=frame.path;
         const auto& b=frame.bounds;
         require(path.depth && path.depth<=QUANTAPDF_PAGE_OBJECT_PATH_CAPACITY &&
@@ -493,12 +494,17 @@ void reflow(QPDF& pdf,quantapdf_qpdf_page_geometry& page,const Request& request,
             node=&node->children[path.indices[j]];
         }
         require(node->frame==SIZE_MAX && node->children.empty(),QUANTAPDF_ERROR_ARGUMENT);
-        node->frame=i;
+        node->frame=offset+i;
     }
 
     // Resolve all targets before creating any PDF objects. A bad last
     // frame cannot leave a partially edited page or a new font behind.
-    size_t remaining=max_bytes-root.bytes.size();
+    root.bytes=contents(page.page);
+    require(root.bytes.size()<=remaining,QUANTAPDF_ERROR_UNSUPPORTED);
+    remaining-=root.bytes.size();
+    root.resources=quantapdf_qpdf_inherited_value(page.page,"/Resources");
+    if(root.resources.isNull())root.resources=Obj::newDictionary();
+    require(root.resources.isDictionary());
     std::set<QPDFObjGen> ancestors;
     auto resolve=[&](auto&& self,Selection& node,Level& level,Graphics state)->void {
         Reader reader(request,level.bytes,level.resources,state,&node);
@@ -521,11 +527,11 @@ void reflow(QPDF& pdf,quantapdf_qpdf_page_geometry& page,const Request& request,
         }
     };
     resolve(resolve,plan,root,Graphics{});
+}
 
-    quantapdf_reflow_content content;
-    auto status=quantapdf_qpdf_layout_paragraph(pdf,p,content);
-    require(status==QUANTAPDF_OK,status);
-    remaining=max_bytes;
+void write_page(FlowPage& entry,const quantapdf_reflow_content& content,size_t& remaining)
+{
+    auto& [page,root,plan]=entry;
     auto write=[&](auto&& self,Selection& node,Level& level)->void {
         size_t cursor=0;
         std::string revised,name;
@@ -564,7 +570,42 @@ void reflow(QPDF& pdf,quantapdf_qpdf_page_geometry& page,const Request& request,
         level.bytes=std::move(revised);
     };
     write(write,plan,root);
-    publish(pdf,page,root);
+}
+
+void reflow(quantapdf_qpdf_edit& edit,QPDF& pdf,const Request& request)
+{
+    const auto& paragraph=*request.paragraph;
+    constexpr size_t tokens_per_line=9u;
+    require(paragraph.page_count<=quantapdf_edit_max_streams &&
+            std::strlen(paragraph.text)<=max_tokens/tokens_per_line,QUANTAPDF_ERROR_UNSUPPORTED);
+    std::vector<FlowPage> pages(paragraph.page_count);
+    std::set<QPDFObjGen> seen;
+    std::vector<quantapdf_pdf_text_frame> frames;
+    size_t remaining=max_bytes;
+    QPDF parser;
+    parser.emptyPDF();
+    parser.setSuppressWarnings(true);
+    for(size_t i=0;i<pages.size();++i) {
+        const auto& group=paragraph.pages[i];
+        require(group.page_index>=0 && group.frames && group.frame_count,QUANTAPDF_ERROR_ARGUMENT);
+        require(group.frame_count<=quantapdf_edit_max_streams-frames.size(),QUANTAPDF_ERROR_UNSUPPORTED);
+        auto& entry=pages[i];
+        auto status=quantapdf_qpdf_load_page_geometry(pdf,group.page_index,&entry.page);
+        require(status==QUANTAPDF_OK,status);
+        require(seen.insert(entry.page.page.getObjGen()).second,QUANTAPDF_ERROR_ARGUMENT);
+        resolve_page(entry,group,frames.size(),request,parser,remaining);
+        frames.insert(frames.end(),group.frames,group.frames+group.frame_count);
+    }
+    quantapdf_reflow_content content;
+    auto status=quantapdf_qpdf_layout_paragraph(pdf,paragraph,frames,content);
+    require(status==QUANTAPDF_OK,status);
+    remaining=max_bytes;
+    std::vector<quantapdf_qpdf_page_change> updates;
+    for(auto& entry:pages) {
+        write_page(entry,content,remaining);
+        updates.push_back({entry.page.page,entry.root.resources,pdf.newStream(entry.root.bytes)});
+    }
+    quantapdf_qpdf_publish_pages(edit,updates);
 }
 }
 
@@ -592,9 +633,14 @@ extern "C" void quantapdf_qpdf_drop_paint_index(quantapdf_qpdf_paint_index *inde
     delete index;
 }
 
-quantapdf_status quantapdf_qpdf_page_content(QPDF& pdf,int index,const Request& request) noexcept
+quantapdf_status quantapdf_qpdf_page_content(
+    quantapdf_qpdf_edit& edit,QPDF& pdf,int index,const Request& request) noexcept
 {
     try {
+        if(request.action==QUANTAPDF_CONTENT_REFLOW) {
+            reflow(edit,pdf,request);
+            return QUANTAPDF_OK;
+        }
         quantapdf_qpdf_page_geometry page{};
         auto status=quantapdf_qpdf_load_page_geometry(pdf,index,&page);
         if(status!=QUANTAPDF_OK)return status;
@@ -611,10 +657,6 @@ quantapdf_status quantapdf_qpdf_page_content(QPDF& pdf,int index,const Request& 
         QPDF parser;
         parser.emptyPDF();
         parser.setSuppressWarnings(true);
-        if(request.action==QUANTAPDF_CONTENT_REFLOW) {
-            reflow(pdf,page,request,levels.front(),parser);
-            return QUANTAPDF_OK;
-        }
         for(size_t i=0;i<=request.parent_count;++i) {
             auto& level=levels.back();
             Request step=request;

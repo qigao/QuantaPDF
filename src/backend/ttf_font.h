@@ -28,6 +28,17 @@ enum class ttf_mapping { unicode, pdf_cid, pdf_winansi, pdf_symbolic };
 struct ttf_outline_point { double x,y; bool on_curve; };
 using ttf_outline_contour=std::vector<ttf_outline_point>;
 
+struct rebuilt_glyph {
+    std::vector<ttf_outline_contour> contours;
+    uint16_t advance;
+    uint32_t scalar;
+};
+
+// Construct a new, unhinted font from retained contours only. There is
+// intentionally no source font byte stream in this interface.
+quantapdf_status build_outline_font(size_t serial,uint16_t fs_type,uint16_t units,int16_t ascent,int16_t descent,
+    std::span<const rebuilt_glyph> glyphs,std::vector<unsigned char>& out);
+
 /* Both tables borrow the face's immutable font program. After one full
  * validation, a GID below num_glyphs selects a slice in O(1) space/time. */
 struct ttf_glyph_index {
@@ -44,6 +55,9 @@ struct ttf_font_face {
     sfnt_outline_kind outline_kind = sfnt_outline_kind::true_type;
     size_t size = 0u;
     uint16_t units_per_em = 0u;
+    // Missing OS/2 permissions do not authorize new editable subsets.
+    uint16_t fs_type = UINT16_MAX;
+    bool editable_subset_allowed() const {return fs_type==0u || fs_type==8u;}
     uint16_t num_glyphs = 0u;
     uint16_t num_h_metrics = 0u;
     size_t hmtx_offset = 0u;

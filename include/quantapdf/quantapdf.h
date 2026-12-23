@@ -1419,6 +1419,60 @@ QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_reflow_text(
     const char *text_utf8, const quantapdf_composer *fonts,
     const quantapdf_composer_embedded_text_options *options);
 
+typedef struct quantapdf_pdf_flow_page {
+    int page_index;
+    const quantapdf_pdf_text_frame *frames;
+    size_t frame_count;
+} quantapdf_pdf_flow_page;
+
+/* Reflow in array order across distinct existing pages. Each page supplies
+ * at least one frame. The same style, borrowing and overflow rules as
+ * reflow_text apply to the entire transaction. No pages are inserted. */
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_reflow_pages(
+    quantapdf_pdf_edit *edit, const quantapdf_pdf_flow_page *pages, size_t page_count,
+    const char *text_utf8, const quantapdf_composer *fonts,
+    const quantapdf_composer_embedded_text_options *options);
+
+typedef struct quantapdf_pdf_paragraph_frame {
+    size_t paragraph_index;
+    quantapdf_pdf_text_frame frame;
+    float font_size;
+    uint32_t argb;
+    size_t text_offset, text_size;
+} quantapdf_pdf_paragraph_frame;
+
+/* Estimate horizontal paragraphs on the working page in content order.
+ * One candidate per nonempty text object. Review inferred bounds before
+ * editing. Offsets and sizes are bytes in out_utf8, excluding separators.
+ * Free both buffers with quantapdf_free. Empty pages return NULL, 0, NULL. */
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_detect_paragraphs(
+    quantapdf_pdf_edit *edit, int page_index,
+    quantapdf_pdf_paragraph_frame **out_frames, size_t *out_count, char **out_utf8);
+
+typedef struct quantapdf_pdf_redaction {
+    int page_index;
+    quantapdf_rect bounds;
+} quantapdf_pdf_redaction;
+
+/* Rebuild supported pages as native PDF using displayed page rectangles.
+ * Discard intersecting glyphs, erase covered image samples and remove
+ * covered path portions. Retained fonts must allow editable subsetting.
+ * Both exports flatten supported widget appearances on a private copy
+ * and reject XFA. Unsupported content fails the whole export without an
+ * image-only fallback. The edit is unchanged. Free a successful copy with
+ * quantapdf_drop_output. Review every region and occurrence before sharing. */
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_export_redacted(
+    quantapdf_pdf_edit *edit, const quantapdf_pdf_redaction *regions,
+    size_t region_count, quantapdf_output **out_output);
+
+/* Explicit image-only export. Black out the supplied displayed rectangles
+ * in rendered samples before creating an entirely new PDF. Every page loses
+ * searchable text and interactivity. Does not modify edit or its snapshots.
+ * Release the returned output with quantapdf_drop_output. */
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_export_redacted_raster(
+    quantapdf_pdf_edit *edit, const quantapdf_pdf_redaction *regions,
+    size_t region_count, float dpi, quantapdf_output **out_output);
+
 QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_form_snapshot(
     quantapdf_pdf_edit *edit,
     quantapdf_form **out_form);

@@ -27,7 +27,7 @@ GLYPHS = {
 }
 
 
-def build():
+def build(editable=False):
     font = FontBuilder(1024, isTTF=True)
     font.setupGlyphOrder(list(GLYPHS))
     font.setupCharacterMap({0x48: "H", 0x20: "space", 0x4E2D: "uni4E2D",
@@ -47,15 +47,18 @@ def build():
     font.setupGlyf(shapes)
     font.setupHorizontalMetrics(metrics)
     font.setupHorizontalHeader(ascent=1024, descent=0)
-    font.setupNameTable({"familyName": "QuantaGrid", "styleName": "Regular",
-                         "uniqueFontIdentifier": "QuantaGrid Regular", "version": "Version 1.0",
-                         "fullName": "QuantaGrid Regular", "psName": "QuantaGrid-Regular"})
-    font.setupOS2(sTypoAscender=1024, sTypoDescender=0, usWinAscent=1024, usWinDescent=0)
+    family = "QuantaGridEdit" if editable else "QuantaGrid"
+    font.setupNameTable({"familyName": family, "styleName": "Regular",
+                         "uniqueFontIdentifier": family + " Regular", "version": "Version 1.0",
+                         "fullName": family + " Regular", "psName": family + "-Regular"})
+    font.setupOS2(sTypoAscender=1024, sTypoDescender=0, usWinAscent=1024, usWinDescent=0,
+                  fsType=8 if editable else 4)
     font.setupPost()
     font.font.recalcTimestamp = False
     font.font["head"].created = font.font["head"].modified = 3800000000
-    font.save(OUTPUT)
+    font.save(OUTPUT.with_name(family + ".ttf"))
 
 
 if __name__ == "__main__":
     build()
+    build(editable=True)

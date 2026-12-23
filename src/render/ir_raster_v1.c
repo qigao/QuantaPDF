@@ -1438,19 +1438,78 @@ static int qp_exact_charge(size_t *work,size_t count,size_t cap)
     return 1;
 }
 
-/* An edge crossing contributes its signed winding to a prefix of a
- * sample row. Record the first excluded column, then sum the changes.
- * Blocks keep the scratch bounded for narrow, very wide page regions.
- * Each subrow charges one visit per edge, each binary comparison and
- * one winding test per visible sample. No per-block budget resets. */
+/* Signed prefix deltas for one device subrow. The scalar winding test and
+ * the binary search below use the same crossing and strict edge tie rule.
+ * With E edges, K crossings and W samples this costs O(E + K log W + W)
+ * and O(W) scratch, bounded by the caller's block size. */
 #define QP_FILL_BLOCK_PIXELS 512u
 #define QP_FILL_MIN_SCAN_PIXELS 16u
+typedef struct qp_subrow {
+    size_t first,columns,row;
+} qp_subrow;
+
+/* Return -1 on exhaustion, 0 for an empty row and 1 otherwise.
+ * For an initial fill, delta becomes its coverage row. When intersecting,
+ * leave live untouched if no crossing splits the block and all samples
+ * are inside. No column buffer is cleared or walked for uniform clips. */
+static int qp_scan_winding(const qp_edge *edges,const qp_raster_draw *draw,
+    qp_subrow span,int *delta,int *live,size_t *work,size_t cap)
+{
+    if(!qp_exact_charge(work,draw->edge_count,cap))return -1;
+    const double units=draw->coordinate_units;
+    const double py=(((double)span.row+0.5)/QP_SAMPLES)*units;
+    int winding=0,split=0;
+    for(size_t i=0u;i<draw->edge_count;++i) {
+        const qp_edge *edge=&edges[draw->first_edge+i];
+        const int up=edge->from.y<edge->to.y;
+        const qp_point_d low=up?edge->from:edge->to;
+        const qp_point_d high=up?edge->to:edge->from;
+        if(py<low.y || py>=high.y)continue;
+        const double cross=qp_edge_crossing(low,high,py);
+        size_t lo=0u,hi=span.columns;
+        while(lo<hi) {
+            if(!qp_exact_charge(work,1u,cap))return -1;
+            const size_t mid=lo+(hi-lo)/2u;
+            const double px=((double)(span.first+mid)+0.5)/QP_SAMPLES;
+            if(cross>px*units)lo=mid+1u;else hi=mid;
+        }
+        if(lo==0u)continue;
+        const int sign=up?1:-1;
+        winding+=sign;
+        if(lo<span.columns) {
+            if(!split) {
+                if(!qp_exact_charge(work,span.columns,cap))return -1;
+                memset(delta,0,span.columns*sizeof(*delta));
+                split=1;
+            }
+            delta[lo]-=sign;
+        }
+    }
+    const int even_odd=draw->rule==QUANTAPDF_COMPOSER_FILL_EVEN_ODD;
+    if(!split && live!=NULL) {
+        if(!qp_exact_charge(work,1u,cap))return -1;
+        return even_odd?winding%2!=0:winding!=0;
+    }
+    if(!split && !qp_exact_charge(work,span.columns,cap))return -1;
+    int any=0;
+    for(size_t col=0u;col<span.columns;++col) {
+        if(split)winding+=delta[col];
+        const int inside=even_odd?winding%2!=0:winding!=0;
+        if(live!=NULL) {
+            live[col]&=inside;
+            any|=live[col];
+        } else {
+            delta[col]=inside;
+            any|=inside;
+        }
+    }
+    return any;
+}
+
 static int qp_scan_fill(const qp_edge *edges,const qp_raster_draw *draw,
     const quantapdf_native_device_plan *plan,const qp_window *window,
     qp_sample_box box,unsigned char *pixels,size_t *work,size_t cap)
 {
-    const double units=draw->coordinate_units;
-    const int even_odd=draw->rule==QUANTAPDF_COMPOSER_FILL_EVEN_ODD;
     for(size_t y=box.y0;y<box.y1;++y) {
         for(size_t x=box.x0;x<box.x1;x+=QP_FILL_BLOCK_PIXELS) {
             const size_t width=box.x1-x<QP_FILL_BLOCK_PIXELS?box.x1-x:QP_FILL_BLOCK_PIXELS;
@@ -1462,34 +1521,11 @@ static int qp_scan_fill(const qp_edge *edges,const qp_raster_draw *draw,
             memset(coverage,0,width);
             for(size_t sy=0u;sy<QP_SAMPLES;++sy) {
                 if(y*QP_SAMPLES+sy>=plan->sample_height)break;
-                if(!qp_exact_charge(work,draw->edge_count,cap) ||
-                   !qp_exact_charge(work,columns,cap))return 0;
-                int delta[QP_FILL_BLOCK_PIXELS*QP_SAMPLES];
-                memset(delta,0,columns*sizeof(*delta));
-                int winding=0;
-                const double py=((double)y+((double)sy+0.5)/QP_SAMPLES)*units;
-                for(size_t i=0u;i<draw->edge_count;++i) {
-                    const qp_edge *edge=&edges[draw->first_edge+i];
-                    const int up=edge->from.y<edge->to.y;
-                    const qp_point_d low=up?edge->from:edge->to;
-                    const qp_point_d high=up?edge->to:edge->from;
-                    if(py<low.y || py>=high.y)continue;
-                    const double cross=qp_edge_crossing(low,high,py);
-                    size_t lo=0u,hi=columns;
-                    while(lo<hi) {
-                        if(!qp_exact_charge(work,1u,cap))return 0;
-                        const size_t mid=lo+(hi-lo)/2u;
-                        const double px=((double)(first+mid)+0.5)/QP_SAMPLES;
-                        if(cross>px*units)lo=mid+1u;else hi=mid;
-                    }
-                    const int sign=up?1:-1;
-                    winding+=sign;
-                    if(lo<columns)delta[lo]-=sign;
-                }
-                for(size_t col=0u;col<columns;++col) {
-                    winding+=delta[col];
-                    if(even_odd?winding%2!=0:winding!=0)++coverage[col/QP_SAMPLES];
-                }
+                int row[QP_FILL_BLOCK_PIXELS*QP_SAMPLES];
+                const qp_subrow span={first,columns,y*QP_SAMPLES+sy};
+                if(qp_scan_winding(edges,draw,span,row,NULL,work,cap)<0)return 0;
+                for(size_t col=0u;col<columns;++col)
+                    coverage[col/QP_SAMPLES]+=(unsigned char)row[col];
             }
             unsigned char *dst=pixels+4u*qp_window_index(window,x,y);
             for(size_t i=0u;i<width;++i)
@@ -1632,6 +1668,26 @@ static quantapdf_status qp_mask_transfer_eval(
     return QUANTAPDF_OK;
 }
 
+/* Return true when later mask paints cannot change this sample. */
+static int qp_apply_mask_branch(const qp_mask_group *group,const qp_mask_branch *branch,double *value)
+{
+    if(!group->luminosity && branch->opacity==1.0) {
+        *value=1.0;
+        return 1;
+    }
+    *value+=branch->opacity*(branch->value-*value);
+    return group->knockout;
+}
+
+static double qp_finish_mask_sample(const qp_mask_group *group,double value,size_t *work,size_t cap)
+{
+    if(group->transfer==NULL)return value;
+    const quantapdf_status status=qp_mask_transfer_eval(group->transfer,group->transfer_data,
+        0u,value,work,cap,&value);
+    if(status!=QUANTAPDF_OK)return -(double)status;
+    return fmin(fmax(value,0.0),1.0);
+}
+
 static double qp_mask_group_sample(const qp_mask_group *group,const qp_edge *edges,
     const qp_raster_draw *clips,size_t count,double x,double y,size_t *work,size_t cap)
 {
@@ -1644,18 +1700,99 @@ static double qp_mask_group_sample(const qp_mask_group *group,const qp_edge *edg
         const int inside=qp_clip_sample(branch->clip_bits,0u,edges,clips,count,x,y,-1,work,cap);
         if(inside<0)return -(double)QUANTAPDF_ERROR_UNSUPPORTED;
         if(inside==0)continue;
-        if(!group->luminosity && branch->opacity==1.0) {
-            value=1.0;
-            break;
-        }
-        value+=branch->opacity*(branch->value-value);
-        if(group->knockout)break;
+        if(qp_apply_mask_branch(group,branch,&value))break;
     }
-    if(group->transfer==NULL)return value;
-    const quantapdf_status status=qp_mask_transfer_eval(group->transfer,group->transfer_data,
-        0u,value,work,cap,&value);
-    if(status!=QUANTAPDF_OK)return -(double)status;
-    return fmin(fmax(value,0.0),1.0);
+    return qp_finish_mask_sample(group,value,work,cap);
+}
+
+/* Keep one bit of coverage per sample until the last intersection. A mask
+ * also needs one opacity per sample. Fixed-size subrows bound stack use
+ * independently of page area, clip depth and mask branch count. */
+#define QP_MASK_BLOCK_PIXELS 128u
+#define QP_MASK_COLUMNS (QP_MASK_BLOCK_PIXELS*QP_SAMPLES)
+
+typedef struct qp_scan_context {
+    const qp_edge *edges;
+    const qp_raster_draw *clips;
+    size_t count;
+    size_t *work;
+    size_t cap;
+} qp_scan_context;
+
+/* Returns -1 on exhaustion, 0 for an empty intersection, 1 otherwise. */
+static int qp_scan_intersect(const qp_scan_context *ctx,const uint64_t *bits,unsigned mask,
+    qp_subrow span,int *live)
+{
+    int next;
+    size_t cursor=0u,index;
+    while((next=qp_next_clip(bits,mask,&cursor,ctx->count,ctx->work,ctx->cap,&index))>0) {
+        int row[QP_MASK_COLUMNS];
+        const int result=qp_scan_winding(ctx->edges,&ctx->clips[index],span,row,live,ctx->work,ctx->cap);
+        if(result<=0)return result;
+    }
+    return next<0?-1:1;
+}
+
+static quantapdf_status qp_scan_soft_mask(const qp_scan_context *ctx,const qp_mask_group *group,
+    qp_subrow span,const int *live,double *covered)
+{
+    double value[QP_MASK_COLUMNS];
+    unsigned char done[QP_MASK_COLUMNS]={0};
+    for(size_t col=0u;col<span.columns;++col)value[col]=group->backdrop;
+    for(size_t i=0u;i<group->count;++i) {
+        const qp_mask_branch *branch=&group->branches[group->knockout?group->count-1u-i:i];
+        int active[QP_MASK_COLUMNS],any=0;
+        if(!qp_exact_charge(ctx->work,span.columns,ctx->cap))return QUANTAPDF_ERROR_UNSUPPORTED;
+        for(size_t col=0u;col<span.columns;++col) {
+            active[col]=live[col] && !done[col];
+            any|=active[col];
+        }
+        if(!any)break;
+        const int inside=qp_scan_intersect(ctx,branch->clip_bits,0u,span,active);
+        if(inside<0)return QUANTAPDF_ERROR_UNSUPPORTED;
+        if(!inside)continue;
+        for(size_t col=0u;col<span.columns;++col)if(active[col])
+            done[col]=(unsigned char)qp_apply_mask_branch(group,branch,&value[col]);
+    }
+    for(size_t col=0u;col<span.columns;++col)if(live[col]) {
+        const double alpha=qp_finish_mask_sample(group,value[col],ctx->work,ctx->cap);
+        if(alpha<0)return (quantapdf_status)-alpha;
+        covered[col/QP_SAMPLES]+=alpha;
+    }
+    return QUANTAPDF_OK;
+}
+
+static quantapdf_status qp_scan_clipped_fill(const qp_scan_context *ctx,const qp_raster_draw *draw,
+    const quantapdf_native_device_plan *plan,const qp_window *window,
+    qp_sample_box box,unsigned char *pixels)
+{
+    for(size_t y=box.y0;y<box.y1;++y)for(size_t x=box.x0;x<box.x1;x+=QP_MASK_BLOCK_PIXELS) {
+        const size_t width=box.x1-x<QP_MASK_BLOCK_PIXELS?box.x1-x:QP_MASK_BLOCK_PIXELS;
+        qp_subrow span={x*QP_SAMPLES,width*QP_SAMPLES,0u};
+        if(span.first>=plan->sample_width)break;
+        if(span.columns>plan->sample_width-span.first)span.columns=plan->sample_width-span.first;
+        double covered[QP_MASK_BLOCK_PIXELS]={0};
+        for(size_t sy=0u;sy<QP_SAMPLES;++sy) {
+            span.row=y*QP_SAMPLES+sy;
+            if(span.row>=plan->sample_height)break;
+            int live[QP_MASK_COLUMNS];
+            const int filled=qp_scan_winding(ctx->edges,draw,span,live,NULL,ctx->work,ctx->cap);
+            if(filled<0)return QUANTAPDF_ERROR_UNSUPPORTED;
+            if(!filled)continue;
+            const int inside=qp_scan_intersect(ctx,draw->clip_bits,draw->clip_mask,span,live);
+            if(inside<0)return QUANTAPDF_ERROR_UNSUPPORTED;
+            if(!inside)continue;
+            if(draw->mask_group) {
+                const quantapdf_status status=qp_scan_soft_mask(ctx,draw->mask_group,span,live,covered);
+                if(status!=QUANTAPDF_OK)return status;
+            } else {
+                for(size_t col=0u;col<span.columns;++col)covered[col/QP_SAMPLES]+=live[col];
+            }
+        }
+        unsigned char *dst=pixels+4u*qp_window_index(window,x,y);
+        for(size_t i=0u;i<width;++i)if(covered[i])qp_blend_solid_pixel(dst+4u*i,draw,covered[i]);
+    }
+    return QUANTAPDF_OK;
 }
 
 static double qp_scene_clip_sample(const qp_raster_draw *draw,const qp_edge *edges,
@@ -3055,16 +3192,24 @@ static quantapdf_status qp_geometry_sample(
             status=QUANTAPDF_ERROR_UNSUPPORTED;goto cleanup;
         }
         if(ordered_scene)qp_intersect_sample_box(&draw_box,&visible);
-        /* Only unmasked fills can discard sample identity before blending.
-         * Keep short spans on the scalar loop to avoid scanline setup. */
+        /* Path clips and soft masks retain every subpixel until blending.
+         * Text clips, knockout paints and distance strokes use their own
+         * sample rules. All blocks charge the same page-wide counter. */
         if(ordered_scene && !group && !draw->one_pixel_stroke &&
-           !draw->clip_bits && !draw->clip_mask && !draw->mask_group &&
            draw_box.x1-draw_box.x0>=QP_FILL_MIN_SCAN_PIXELS) {
-            if(!qp_scan_fill(g->edges,draw,plan,&window,draw_box,pixels,
-                             &total_checks,limits->max_sample_tests)) {
-                status=QUANTAPDF_ERROR_UNSUPPORTED;goto cleanup;
+            if(!draw->clip_bits && !draw->clip_mask && !draw->mask_group) {
+                if(!qp_scan_fill(g->edges,draw,plan,&window,draw_box,pixels,
+                                 &total_checks,limits->max_sample_tests)) {
+                    status=QUANTAPDF_ERROR_UNSUPPORTED;goto cleanup;
+                }
+                continue;
             }
-            continue;
+            if(!g->has_text_clips) {
+                const qp_scan_context ctx={g->edges,clip_draws,clip_count,&total_checks,limits->max_sample_tests};
+                status=qp_scan_clipped_fill(&ctx,draw,plan,&window,draw_box,pixels);
+                if(status!=QUANTAPDF_OK)goto cleanup;
+                continue;
+            }
         }
         for (y = draw_box.y0; y < draw_box.y1; ++y) {
             for (x = draw_box.x0; x < draw_box.x1; ++x) {

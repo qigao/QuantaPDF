@@ -645,7 +645,49 @@ int installed_cjk_cases(const std::string& filename)
     const auto path=std::filesystem::path(__FILE__).parent_path().parent_path()/
                     "fixtures"/"fonts"/"QuantaGrid.ttf";
     CHECK(AddFontResourceExW(path.c_str(),FR_PRIVATE,nullptr)==1);
+    const auto editable_path=path.parent_path()/"QuantaGridEdit.ttf";
+    CHECK(AddFontResourceExW(editable_path.c_str(),FR_PRIVATE,nullptr)==1);
     const auto run=[&] {
+        for(bool editable:{false,true}) {
+            auto bytes=gb_pdf("/UniGB-UTF16-H","BT /F 16 Tf <4e2d56fd> Tj ET");
+            auto pdf=QPDF::create();
+            pdf->processMemoryFile("installed subset",bytes.data(),bytes.size());
+            auto font=pdf->getAllPages().front().getKey("/Resources").getKey("/Font").getKey("/F");
+            auto face=font.getKey("/DescendantFonts").getArrayItem(0);
+            face.removeKey("/CIDToGIDMap");
+            face.getKey("/FontDescriptor").removeKey("/FontFile2");
+            if(editable)face.replaceKey("/BaseFont",Obj::newName("/QuantaGridEdit-Regular"));
+            CHECK(write_pdf(filename,native_form_fixture::write(*pdf)));
+            quantapdf_document *doc=nullptr;
+            quantapdf_pdf_edit *edit=nullptr;
+            OK(quantapdf_open(filename.c_str(),nullptr,&doc));
+            CHECK(std::remove(filename.c_str())==0);
+            OK(quantapdf_pdf_edit_begin(doc,&edit));
+            quantapdf_close(doc);
+            // Hit the cell above the outline. The PDF ascent must be
+            // available even when the glyph came from an installed face.
+            quantapdf_pdf_redaction region{0,{7,0,9,.5}};
+            quantapdf_output *out=nullptr;
+            auto result=quantapdf_pdf_edit_export_redacted(edit,&region,1,&out);
+            CHECK(result==(editable?QUANTAPDF_OK:QUANTAPDF_ERROR_UNSUPPORTED));
+            if(editable) {
+                const unsigned char *data=nullptr;size_t size=0;
+                OK(quantapdf_output_data(out,&data,&size));
+                CHECK(with_page(filename,std::string(reinterpret_cast<const char*>(data),size),
+                    [](quantapdf_page *page) {
+                        char *text=nullptr;size_t length=0;
+                        OK(quantapdf_extract_text(page,&text,&length));
+                        CHECK(std::string(text,length)=="国");
+                        quantapdf_free(text);
+                        return EXIT_SUCCESS;
+                    })==EXIT_SUCCESS);
+                quantapdf_drop_output(out);
+            } else CHECK(!out);
+            region.bounds={0,0,32,16};
+            OK(quantapdf_pdf_edit_export_redacted(edit,&region,1,&out));
+            quantapdf_drop_output(out);
+            quantapdf_drop_pdf_edit(edit);
+        }
         for(int mode:{0,1,2,3,4}) {
             const auto bytes=gb_pdf("/UniGB-UTF16-H",uni_show);
             auto pdf=QPDF::create();
@@ -680,6 +722,7 @@ int installed_cjk_cases(const std::string& filename)
         return EXIT_SUCCESS;
     };
     const int result=run();
+    CHECK(RemoveFontResourceExW(editable_path.c_str(),FR_PRIVATE,nullptr));
     CHECK(RemoveFontResourceExW(path.c_str(),FR_PRIVATE,nullptr));
     return result;
 }

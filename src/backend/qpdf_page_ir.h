@@ -33,7 +33,7 @@ typedef struct quantapdf_qpdf_page_limits {
 quantapdf_status quantapdf_qpdf_page_to_ir(
     quantapdf_qpdf_document *document,size_t page_index,
     const quantapdf_qpdf_page_limits *limits,quantapdf_ir *out_ir);
-/* Borrow the edit. The caller owns the IR and the independent index.
+/* Borrow the edit. The caller owns the IR and the optional independent index.
  * The index contains only numeric occurrence and parent references. */
 struct quantapdf_qpdf_edit;
 typedef struct quantapdf_qpdf_paint_index quantapdf_qpdf_paint_index;

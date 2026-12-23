@@ -1562,7 +1562,7 @@ static bool authentic_texample_source_m3(
     return true;
 }
 
-/* Negative variants alone are reserialized by QPDF; every positive recovery
+/* Only variants are reserialized by QPDF. Every recovery
  * reopens the untouched 1396-byte external original through the PUBLIC API. */
 static bool public_texample_complete_page(const char *filename)
 {
@@ -1641,17 +1641,45 @@ static bool public_texample_complete_page(const char *filename)
                       static_cast<std::streamsize>(bytes->getSize()));
             if(!out.good()) {quantapdf_drop_context(ctx);return false;}
         }
-        quantapdf_bitmap *denied=reinterpret_cast<quantapdf_bitmap*>(uintptr_t(1));
-        const auto status=render(badfile.string().c_str(),&denied);
+        quantapdf_bitmap *variant=reinterpret_cast<quantapdf_bitmap*>(uintptr_t(1));
+        const auto status=render(badfile.string().c_str(),&variant);
         std::filesystem::remove(badfile);
         /* Removing S leaves a legal pending path across Q, then n discards
          * it; that incomplete TeXample paint sequence is unsupported. Only
          * the extra Q underflows the real stack and is FORMAT. */
         const auto expected=which==14u?
             QUANTAPDF_ERROR_FORMAT:QUANTAPDF_ERROR_UNSUPPORTED;
-        if(status!=expected || denied!=nullptr) {
+        if(which==6u || which==9u || which==11u || which==12u) {
+            // These ordinary scenes fit the work limit after scan conversion.
+            // Reference counts were obtained with 8x8 point-sampled windows.
+            int w=0,h=0,stride=0,channels=0;
+            const unsigned char *rgb=nullptr;size_t bytes=0u;
+            bool valid=status==QUANTAPDF_OK && variant!=nullptr &&
+                quantapdf_bitmap_dimensions(variant,&w,&h,&stride,&channels)==QUANTAPDF_OK &&
+                w==(which==11u?181:which==12u?237:238) && h==(which==11u?238:which==12u?180:181) &&
+                stride==3*w && channels==3 && quantapdf_bitmap_data(variant,&rgb,&bytes)==QUANTAPDF_OK &&
+                rgb!=nullptr && bytes==size_t(stride*h);
+            if(valid) {
+                size_t orange=0,white=0;
+                for(size_t i=0;i<bytes;i+=3u) {
+                    orange+=rgb[i]==255 && rgb[i+1]==128 && rgb[i+2]==0;
+                    white+=rgb[i]==255 && rgb[i+1]==255 && rgb[i+2]==255;
+                }
+                const size_t center=which==11u?100u*stride+20u*3u:20u*stride+100u*3u;
+                valid=orange==(which==6u?2032u:2033u) &&
+                    white==(which==6u?38663u:which==12u?38252u:38670u) &&
+                    rgb[center]==255 && rgb[center+1u]==128 && rgb[center+2u]==0;
+            }
+            if(status==QUANTAPDF_OK)quantapdf_drop_bitmap(variant);
+            if(!valid) {
+                std::fprintf(stderr,"public TeXample variant=%u status=%d dimensions=%dx%d\n",
+                             which,(int)status,w,h);
+                quantapdf_drop_context(ctx);return false;
+            }
+        } else if(status!=expected || variant!=nullptr) {
             std::fprintf(stderr,"public TeXample negative=%u status=%d bitmap=%p\n",
-                         which,(int)status,static_cast<void*>(denied));
+                         which,(int)status,static_cast<void*>(variant));
+            if(status==QUANTAPDF_OK)quantapdf_drop_bitmap(variant);
             quantapdf_drop_context(ctx);return false;
         }
         quantapdf_bitmap *recovery=nullptr;
@@ -1662,7 +1690,7 @@ static bool public_texample_complete_page(const char *filename)
         quantapdf_drop_bitmap(recovery);
     }
     quantapdf_drop_context(ctx);
-    std::printf("Public TeXample: 15 complete-page/scope/metadata atomic refusals, "
+    std::printf("Public TeXample: 4 ordinary variants, 11 atomic refusals, "
                 "untouched original full RGB recovery after each\n");
     return true;
 }
@@ -5131,21 +5159,31 @@ static int mask_group_source_contract(const quantapdf_qpdf_page_limits& defaults
                 if(test.partial)CHECK(copied_group->member_opacities[branch]==group->member_opacities[branch]);
                 if(luminosity)CHECK(copied_group->member_luminosities[branch]==group->member_luminosities[branch]);
             }
-            const auto render=[](const quantapdf_ir& source,quantapdf_ir_raster_image& image) {
-                const quantapdf_ir_raster_scoped_mixed_v5_limits budget={300u,2u,512u,1000000u,16u,300u};
+            const auto render=[](const quantapdf_ir& source,quantapdf_ir_raster_image& image,
+                                 size_t work,quantapdf_native_execution_receipt_v1 *receipt) {
+                const quantapdf_ir_raster_scoped_mixed_v5_limits budget={300u,2u,512u,work,16u,300u};
                 quantapdf_native_page_device device{};
                 device.dpi=144.0f;
                 quantapdf_native_prepared_page_v1 plan{};
                 auto result=quantapdf_native_prepare_page_v1(&source,&budget,&device,&plan);
                 if(result!=QUANTAPDF_OK)return result;
-                return quantapdf_native_execute_page_v1(&plan,nullptr,&image);
+                return quantapdf_native_execute_page_v1(&plan,receipt,&image);
             };
             quantapdf_ir_raster_image before{},after{};
             const auto dispose_before=std::unique_ptr<quantapdf_ir_raster_image,decltype(&quantapdf_ir_raster_image_dispose)>(&before,quantapdf_ir_raster_image_dispose);
             const auto dispose_after=std::unique_ptr<quantapdf_ir_raster_image,decltype(&quantapdf_ir_raster_image_dispose)>(&after,quantapdf_ir_raster_image_dispose);
-            CHECK(render(ir,before)==QUANTAPDF_OK && render(copy,after)==QUANTAPDF_OK);
+            quantapdf_native_execution_receipt_v1 receipt{};
+            CHECK(render(ir,before,1000000u,&receipt)==QUANTAPDF_OK &&
+                  render(copy,after,1000000u,nullptr)==QUANTAPDF_OK);
             CHECK(before.width==24u && before.height==8u && before.size==after.size &&
                   std::memcmp(before.pixels,after.pixels,before.size)==0);
+            CHECK(receipt.sample_tests_exact && receipt.sample_tests>1u);
+            quantapdf_ir_raster_image boundary{};
+            CHECK(render(ir,boundary,receipt.sample_tests,nullptr)==QUANTAPDF_OK);
+            CHECK(boundary.size==before.size && std::memcmp(boundary.pixels,before.pixels,before.size)==0);
+            quantapdf_ir_raster_image_dispose(&boundary);
+            CHECK(render(ir,boundary,receipt.sample_tests-1u,nullptr)==QUANTAPDF_ERROR_UNSUPPORTED);
+            CHECK(zero_bitmap(boundary));
             if(test.screen)CHECK(before.pixels[(5u*24u+2u)*4u+2u]<255u);
         }
         quantapdf_ir_dispose(&ir);

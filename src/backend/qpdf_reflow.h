@@ -3,6 +3,7 @@
 
 #include <quantapdf/quantapdf.h>
 #include <qpdf/QPDFObjectHandle.hh>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,7 @@ struct quantapdf_reflow_content {
 
 quantapdf_status quantapdf_qpdf_layout_paragraph(
     QPDF& pdf, const quantapdf_backend_paragraph& paragraph,
+    std::span<const quantapdf_pdf_text_frame> frames,
     quantapdf_reflow_content& content);
 
 #endif

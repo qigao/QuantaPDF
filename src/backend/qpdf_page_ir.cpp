@@ -1,4 +1,5 @@
 #include "backend/qpdf_page_ir.h"
+#include "backend/qpdf_redact.h"
 #include "backend/qpdf_text.h"
 #include "backend/qpdf_document_internal.h"
 #include "backend/qpdf_image_stream.h"
@@ -639,6 +640,7 @@ struct admission {
     size_t texample_orange_count=0u,texample_terminal_n=0u;
     bool texample_public_eligible=false;
     bool text_outline_swap_axes=false;
+    quantapdf::detail::redaction_page* redaction=nullptr;
     std::vector<quantapdf::detail::source_outline_paint> text_outline_paints={};
     admission(Obj page_resources,const quantapdf_qpdf_page_limits& page_limits,
               size_t width,size_t height) :
@@ -1601,7 +1603,8 @@ private:
              [](void *u,size_t count){
                  static_cast<page_content_reader*>(u)->target.finish_knockout(count);
              },paint_index && paint_index->nested?paint_index:nullptr,
-             [](void *u){return static_cast<page_content_reader*>(u)->target.order.size();}},outline_reader);
+             [](void *u){return static_cast<page_content_reader*>(u)->target.order.size();},
+             target.redaction},outline_reader);
         admit(setup==QUANTAPDF_OK,setup);
     }
 
@@ -3094,7 +3097,8 @@ size_t source_exact_tick_ceil(
 static quantapdf_status source_page_to_ir_impl(
     QPDF& pdf,
     const quantapdf_qpdf_page_limits *limits,
-    quantapdf_ir *out_ir,size_t selected_page_index,int nested,quantapdf_qpdf_paint_index **out_index)
+    quantapdf_ir *out_ir,size_t selected_page_index,int nested,quantapdf_qpdf_paint_index **out_index,
+    quantapdf::detail::redaction_page* redaction=nullptr)
 {
     std::memset(out_ir,0,sizeof(*out_ir));
     try {
@@ -3159,12 +3163,9 @@ static quantapdf_status source_page_to_ir_impl(
               page_w<=hard_page_pixels/page_h &&
               page_w*page_h<=limits->max_page_pixels,
               QUANTAPDF_ERROR_UNSUPPORTED);
-        /* A source Page transparency /Group can be ignored ONLY when
-         * its exactly validated isolated, non-knockout DeviceRGB
-         * semantics are identical to the already restricted opaque
-         * Normal C11 paint. Reject every unknown key, other blend,
-         * unqualified color space and malformed value *before*
-         * publishing any IR. */
+        // A page imposed directly on the output medium is isolated
+        // regardless of /I. Omitted /CS uses the native RGB device.
+        // This does not apply to a nested Form transparency group.
         Obj group=geo.page.getKey("/Group");
         if(!group.isNull()) {
             admit(group.isDictionary(),QUANTAPDF_ERROR_FORMAT);
@@ -3184,14 +3185,13 @@ static quantapdf_status source_page_to_ir_impl(
             Obj isolated=group.getKey("/I");
             Obj knockout=group.getKey("/K");
             Obj space=group.getKey("/CS");
-            admit(subtype.isName() && isolated.isBool() &&
-                  space.isName() &&
+            admit(subtype.isName() && (isolated.isNull() || isolated.isBool()) &&
+                  (space.isNull() || space.isName()) &&
                   (knockout.isNull() || knockout.isBool()),
                   QUANTAPDF_ERROR_FORMAT);
             admit(subtype.getName()=="/Transparency" &&
-                  isolated.getBoolValue() &&
                   (knockout.isNull() || !knockout.getBoolValue()) &&
-                  space.getName()=="/DeviceRGB",
+                  (space.isNull() || space.getName()=="/DeviceRGB"),
                   QUANTAPDF_ERROR_UNSUPPORTED);
         }
         admit(geo.page.getKey("/Annots").isNull(),
@@ -3200,6 +3200,13 @@ static quantapdf_status source_page_to_ir_impl(
         Obj resources=bounded_page_resources(
             geo.page,limits->max_parent_steps,true);
         admission source(resources,*limits,page_w,page_h);
+        if(redaction) {
+            redaction->geometry=geo;
+            for(auto b:redaction->regions)
+                admit(b.x0>=0 && b.y0>=0 && b.x0<b.x1 && b.y0<b.y1 &&
+                      b.x1<=geo.public_width && b.y1<=geo.public_height,QUANTAPDF_ERROR_ARGUMENT);
+            source.redaction=redaction;
+        }
         source.texample_public_eligible=exact.texample && full_media &&
             geo.rotation==0 && user_quarters==4u;
         source.text_outline_swap_axes=geo.rotation==90 || geo.rotation==270;
@@ -3236,6 +3243,7 @@ static quantapdf_status source_page_to_ir_impl(
             admit(index->owners.size()==source.order.size(),QUANTAPDF_ERROR_BACKEND);
         }
         admit(!pdf.anyWarnings(),QUANTAPDF_ERROR_FORMAT);
+        if(redaction)admit(source.ordered_scene(),QUANTAPDF_ERROR_UNSUPPORTED);
         if(source.three_branch_candidate)
             admit(geo.rotation==0 && user_quarters==4u && !source.crop_viewport,
                   QUANTAPDF_ERROR_UNSUPPORTED);
@@ -3263,6 +3271,17 @@ static quantapdf_status source_page_to_ir_impl(
       catch(...) {return QUANTAPDF_ERROR_BACKEND;}
 }
 
+quantapdf_status quantapdf::detail::read_redaction_page(
+    QPDF& pdf,int page_index,const quantapdf_qpdf_page_limits& limits,
+    redaction_page& page,quantapdf_ir& ir)
+{
+    auto budget=limits;
+    budget.max_content_bytes=std::min(budget.max_content_bytes,quantapdf_edit_max_bytes);
+    budget.max_content_streams=std::min(budget.max_content_streams,size_t(quantapdf_edit_max_streams));
+    budget.max_operations=std::min(budget.max_operations,QUANTAPDF_COMPOSER_DEFAULT_MAX_OPERATIONS);
+    return source_page_to_ir_impl(pdf,&budget,&ir,page_index,0,nullptr,&page);
+}
+
 extern "C" quantapdf_status quantapdf_qpdf_page_to_ir(
     quantapdf_qpdf_document *document,size_t page_index,
     const quantapdf_qpdf_page_limits *limits,quantapdf_ir *out_ir)
@@ -3274,7 +3293,7 @@ extern "C" quantapdf_status quantapdf_qpdf_edit_page_to_ir(
     quantapdf_qpdf_edit *edit,int page_index,const quantapdf_qpdf_page_limits *limits,
     quantapdf_ir *out_ir,int nested,quantapdf_qpdf_paint_index **out_index)
 {
-    *out_index=nullptr;
+    if(out_index)*out_index=nullptr;
     QPDF *pdf;
     auto status=quantapdf_qpdf_borrow_edit(edit,&pdf);
     if(status!=QUANTAPDF_OK)return status;

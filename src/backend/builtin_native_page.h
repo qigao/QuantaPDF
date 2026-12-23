@@ -14,6 +14,9 @@ quantapdf_status quantapdf_builtin_render_page(
 quantapdf_status quantapdf_native_hit_test(
     void *builtin_edit,int page_index,quantapdf_point point,float dpi,
     quantapdf_context_lease_internal *lease,int nested,quantapdf_page_object_path *out_path);
+quantapdf_status quantapdf_native_render_edit_page(
+    void *builtin_edit,int page_index,float dpi,quantapdf_context_lease_internal *lease,
+    double *width,double *height,quantapdf_ir_raster_image *out);
 #ifdef __cplusplus
 }
 #endif

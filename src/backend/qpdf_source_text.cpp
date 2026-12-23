@@ -1,10 +1,12 @@
 #include "qpdf_document_internal.h"
+#include "qpdf_edit.h"
 #include "qpdf_image_stream.h"
 #include "adobe_cjk.h"
 #include "base14_metrics.h"
 #include "glyph_names.h"
 #include "qpdf_text.h"
 #include "qpdf_page_ir.h"
+#include "qpdf_redact.h"
 #include "ttf_font.h"
 #ifdef _WIN32
 #include "installed_cjk_font.h"
@@ -546,7 +548,7 @@ struct font {
         cid=type=="/Type0"; Obj metrics=object;
         // Encoding selects CIDs for widths and glyphs. ToUnicode is an
         // independent observation of the original codes, never a glyph map.
-        if(!outlines) {
+        if(!outlines || geometry) {
             Obj unicode_map=object.getKey("/ToUnicode");
             if(!unicode_map.isNull())to_unicode.emplace(unicode_map,cmap::role::to_unicode,font_bytes);
         }
@@ -649,6 +651,19 @@ struct font {
             }
         }
         need(default_width>=0);
+        if (geometry) {
+            Obj descriptor=metrics.getKey("/FontDescriptor");
+            if (descriptor.isNull()) {
+                supported(base14);
+                quantapdf::detail::base14_vertical_metrics(base,&ascent,&descent);
+            } else {
+                need(descriptor.isDictionary());
+                Obj a=descriptor.getKey("/Ascent"), d=descriptor.getKey("/Descent");
+                supported(!a.isNull() && !d.isNull());
+                ascent=number(a); descent=number(d);
+            }
+            need(ascent>descent);
+        }
         if(outlines) {
             Obj descriptor=metrics.getKey("/FontDescriptor");need(descriptor.isDictionary());
             Obj file=descriptor.getKey("/FontFile2");
@@ -701,19 +716,6 @@ struct font {
                         static_cast<unsigned char>(bytes[i])*256u+static_cast<unsigned char>(bytes[i+1u])));
                 supported(!glyph_ids.empty());
             }
-        }
-        if (geometry) {
-            Obj descriptor=metrics.getKey("/FontDescriptor");
-            if (descriptor.isNull()) {
-                supported(base14);
-                quantapdf::detail::base14_vertical_metrics(base,&ascent,&descent);
-            } else {
-                need(descriptor.isDictionary());
-                Obj a=descriptor.getKey("/Ascent"), d=descriptor.getKey("/Descent");
-                supported(!a.isNull() && !d.isNull());
-                ascent=number(a); descent=number(d);
-            }
-            need(ascent>descent);
         }
     }
     static unsigned cid_code(Obj v) { need(v.isInteger() && v.getIntValue()>=0 && v.getIntValue()<=65535); return static_cast<unsigned>(v.getIntValue()); }
@@ -958,12 +960,15 @@ struct character_value {
     float font_size,dx,dy;
     uint32_t codepoint,argb;
     bool break_before;
+    double baseline;
+    font const* face;
 };
 struct projection {
     QPDF parser;
     Obj page_resources;
     quantapdf_qpdf_page_geometry const *geometry;
     std::vector<character_value> characters;
+    quantapdf_qpdf_paint_index* detection=nullptr;
     bool pending_break=false;
     bool outline_mode=false;
     double outline_left=0.0,outline_bottom=0.0,outline_height=0.0;
@@ -975,6 +980,9 @@ struct projection {
     // Direct dictionaries have no ObjGen identity. Cache the handle identity
     // instead; heap ownership keeps font pointers stable across vector growth.
     std::vector<std::pair<Obj,std::unique_ptr<font>>> fonts;
+    // One PDF face can mix an embedded subset, its installed family
+    // and a regional substitute. Their design units and GIDs are local.
+    std::map<const font*,std::map<unsigned,size_t>> retained_faces;
 #ifdef _WIN32
     quantapdf::detail::installed_cjk_fonts installed_fonts;
 #endif
@@ -1015,6 +1023,17 @@ struct projection {
         supported(std::isfinite(px) && std::isfinite(py) && std::abs(px)<bound && std::abs(py)<bound);
         return {px,py};
     }
+    // Transform vectors without subtracting translated positions. Identical
+    // glyph bases must stay identical throughout a transparent text object.
+    quantapdf_point direction(double x,double y) const
+    {
+        auto linear=*geometry;
+        linear.left=linear.bottom=linear.right=linear.top=0;
+        quantapdf_point result{};
+        quantapdf_qpdf_pdf_point_to_public(linear,x,y,&result.x,&result.y);
+        supported(std::isfinite(result.x) && std::isfinite(result.y));
+        return result;
+    }
     character_value cell(matrix const& m,graphics const& g,unsigned c) const
     {
         supported(g.fill.space!=device_space::unknown);
@@ -1023,17 +1042,19 @@ struct projection {
         double bottom=g.rise+g.face->descent*g.size/1000;
         character_value result={};
         result.quad={point(m,0,top),point(m,width,top),point(m,0,bottom),point(m,width,bottom)};
-        // Transform vectors independently of large translated float positions.
-        auto linear=*geometry;
-        linear.left=linear.bottom=linear.right=linear.top=0;
-        double dx=0,dy=0;
-        quantapdf_qpdf_pdf_point_to_public(linear,m[0]*g.size*g.scale,
-            m[1]*g.size*g.scale,&dx,&dy);
+        const auto [dx,dy]=direction(m[0]*g.size*g.scale,m[1]*g.size*g.scale);
         double length=std::hypot(dx,dy); supported(std::isfinite(length) && length>0);
         result.dx=static_cast<float>(dx/length); result.dy=static_cast<float>(dy/length);
         double size=std::abs(g.size)*std::hypot(m[2],m[3])*geometry->user_unit;
         supported(std::isfinite(size) && size>0 && size<std::numeric_limits<float>::max()/8);
         result.font_size=static_cast<float>(size);
+        if(detection) {
+            result.baseline=point(m,0,g.rise).y;
+            if(g.text_mode==0 && g.opacity>0 && result.dx>0 && std::abs(result.dy)<0.001 &&
+               std::abs(result.quad.ul.x-result.quad.ll.x)<size*0.001 &&
+               result.quad.ul.y<result.quad.ll.y)
+                result.face=g.face;
+        }
         auto channel=[](double n) { return static_cast<uint32_t>(std::clamp(n,0.0,1.0)*255+0.5); };
         result.argb=(channel(g.opacity)<<24)|(channel(g.fill.rgb[0])<<16)|(channel(g.fill.rgb[1])<<8)|channel(g.fill.rgb[2]);
         return result;
@@ -1063,9 +1084,75 @@ struct projection {
             need(result==QUANTAPDF_OK,result);
         }
         outline_paints.push_back({{},state.argb,merge_glyph_coverage});
+        if(source_mixed.redaction)source_mixed.redaction->runs.emplace_back();
+    }
+    void retain_glyph(font& face,font::selection selected,unsigned code,unsigned mapped,
+                      std::string_view bytes,graphics const& g,matrix const& m,
+                      std::span<const font::contour> contours)
+    {
+        auto& page=*source_mixed.redaction;
+        supported(page.remaining_glyphs>0 && !page.runs.empty());
+        --page.remaining_glyphs;
+        // A typographic cell can miss overhangs. Include every transformed
+        // outline control point, bounding the complete quadratic curves.
+        auto origin=point(m,0,g.rise);
+        auto horizontal=direction(m[0]*g.size*g.scale,m[1]*g.size*g.scale);
+        auto down=direction(-m[2]*g.size,-m[3]*g.size);
+        quantapdf_rect ink{origin.x,origin.y,origin.x,origin.y};
+        auto extend=[&](quantapdf_point p) {
+            ink.x0=std::min(ink.x0,p.x);ink.y0=std::min(ink.y0,p.y);
+            ink.x1=std::max(ink.x1,p.x);ink.y1=std::max(ink.y1,p.y);
+        };
+        const double units=selected.face->units_per_em;
+        for(auto const& contour:contours)for(auto p:contour)
+            extend(point(m,p.x*g.size*g.scale/units,p.y*g.size/units+g.rise));
+        auto extent=ink;
+        const auto quad=cell(m,g,code).quad;
+        for(auto p:{quad.ul,quad.ur,quad.ll,quad.lr})extend(p);
+        for(auto mask:page.regions)if(quantapdf::detail::overlaps(mask,ink))return;
+        // Check the actual physical face only for glyphs that survive.
+        supported(selected.face->editable_subset_allowed() && selected.gid &&
+                  (!face.cid || face.to_unicode || face.owner));
+        auto text=face.text(bytes,mapped);
+        std::vector<uint32_t> scalars;
+        auto status=quantapdf::detail::decode_utf8_codepoints(text.c_str(),&scalars);
+        need(status==QUANTAPDF_OK,status);
+        supported(scalars.size()==1 && scalars[0]>=32 && scalars[0]!=0xfffd &&
+                  text.find('\0')==std::string::npos &&
+                  (!contours.empty() || scalars[0]==32 || scalars[0]==0xa0 || scalars[0]==0x3000));
+        auto [at,new_face]=retained_faces[&face].emplace(selected.slot,page.faces.size());
+        auto metric=[&](double n) {
+            const double value=std::round(n*units/1000.0);
+            supported(value>=INT16_MIN && value<=INT16_MAX);
+            return static_cast<int16_t>(value);
+        };
+        if(new_face)page.faces.push_back({selected.face->units_per_em,selected.face->fs_type,
+            metric(face.ascent),metric(face.descent),{},{}});
+        auto& font=page.faces[at->second];
+        // Two CIDs can refer to the same outline with different advances.
+        const double width=std::round(face.advance(code)*units/1000.0);
+        supported(width>=0 && width<=UINT16_MAX);
+        const auto key=std::make_tuple(selected.gid,scalars.front(),uint16_t(width));
+        auto [id,inserted]=font.ids.try_emplace(key,0);
+        if(inserted) {
+            supported(font.glyphs.size()<UINT16_MAX-1u);
+            for(auto const& contour:contours) {
+                supported(contour.size()<=page.remaining_points);
+                page.remaining_points-=contour.size();
+            }
+            font.glyphs.push_back({{contours.begin(),contours.end()},uint16_t(width),scalars.front()});
+            id->second=uint16_t(font.glyphs.size());
+        }
+        quantapdf_composer_glyph glyph{};
+        glyph.glyph_id=id->second;
+        glyph.unicode_length=uint32_t(text.size());
+        const quantapdf_affine_transform transform{horizontal.x,horizontal.y,
+            down.x,down.y,origin.x,origin.y};
+        page.runs.back().push_back({extent,transform,quantapdf_composer_font_id(at->second+1u),
+                                    glyph,std::move(text)});
     }
     quantapdf::detail::source_outline_glyph outline(font& face,unsigned code,
-        graphics const& g,matrix const& m)
+        graphics const& g,matrix const& m,unsigned mapped,std::string_view bytes)
     {
         std::vector<font::contour> scratch;
         font::selection selected;
@@ -1076,6 +1163,7 @@ struct projection {
 #endif
             selected={&face.outline_face,face.glyph_id(code),0u};
         const auto contours=face.contours_for(selected,remaining_outline_points,scratch);
+        if(source_mixed.redaction)retain_glyph(face,selected,code,mapped,bytes,g,m,contours);
         using point=quantapdf::detail::ttf_outline_point;
         quantapdf::detail::source_outline_glyph glyph;
         auto transform=[&](point p) {
@@ -1155,6 +1243,7 @@ struct projection {
     {
         need(g.face!=nullptr);
         if(bytes.empty())return;
+        if(source_mixed.redaction)supported(g.text_mode==0 || g.text_mode==3);
         const auto base=concat(g.ctm,text.line);
         const bool draw=outline_mode && g.has_outline();
         if(draw || geometry) {
@@ -1172,8 +1261,8 @@ struct projection {
                 (source==" "?g.word:0))*g.scale;
             text.advance(distance);
             if(outline_mode) {
-                if(draw) {
-                    auto glyph=outline(*g.face,c,g,m);
+                if(draw && !(source_mixed.redaction && g.opacity==0)) {
+                    auto glyph=outline(*g.face,c,g,m,mapped,source);
                     if(!glyph.commands.empty())emit_outline(std::move(glyph));
                 }
                 continue;
@@ -1216,7 +1305,11 @@ struct projection {
         supported(type.getName()=="/Form" && depth<max_form_depth); need(active.insert(object.getObjGen()).second);
         Obj own=d.getKey("/Resources"); need(own.isNull() || own.isDictionary());
         g.ctm=concat(g.ctm,read_matrix(d.getKey("/Matrix")));
-        content(object,own.isNull()?page_resources:own,g,depth+1u); active.erase(object.getObjGen());
+        auto scope=own.isNull()?page_resources:own;
+        if(detection)detection->enter(scope);
+        content(object,scope,g,depth+1u);
+        if(detection)detection->leave();
+        active.erase(object.getObjGen());
     }
 };
 class reader final : public Obj::ParserCallbacks {
@@ -1323,6 +1416,7 @@ public:
     void handleObject(Obj object) override
     {
         consume(object);
+        if(p.detection)p.detection->observe(object,p.characters.size());
         // The page reader already observes the depth-zero token stream.
         if(depth && p.source_mixed.form_index)
             p.source_mixed.form_index->observe(object,p.source_mixed.paint_count(p.source_mixed.user));
@@ -1383,6 +1477,10 @@ public:
         else if(op=="cm") { count(6); matrix m; for(size_t i=0;i<6u;++i) m[i]=number(args[i]); g.ctm=concat(g.ctm,m); }
         else if(op=="BT") {
             count(0);need(!in_text);
+            if(p.detection) {
+                p.previous=false;
+                p.pending_break=false;
+            }
             if(p.outline_mode)boundary();
             in_text=true;object_knockout=g.text_knockout;
             text_paints=0;needs_knockout=false;merged_fill.reset();text={};
@@ -1396,7 +1494,7 @@ public:
             count(1);need(args[0].isInteger());
             const auto mode=args[0].getIntValue();
             need(mode>=0 && mode<=7);
-            if(p.outline_mode) {
+            if(p.outline_mode || p.detection) {
                 need(!in_text || !g.clips_text() || mode>=4);
                 g.text_mode=static_cast<unsigned>(mode);
             }
@@ -1437,6 +1535,7 @@ public:
             const auto status=quantapdf::detail::observe_fill(g.fill,resources,op,args);
             need(status==QUANTAPDF_OK,status);
         } else if(op=="BMC" || op=="BDC") {
+            supported(!p.detection);
             count(op=="BMC"?1u:2u); need(args[0].isName()); supported(marked<128u); ++marked;
             if(op=="BDC") { Obj properties=args[1]; if(properties.isName()) properties=resource("/Properties",properties); need(properties.isDictionary()); supported(properties.getKey("/ActualText").isNull()); }
         } else if(op=="EMC") { count(0); need(marked>0u); --marked; }
@@ -1514,6 +1613,85 @@ void include(quantapdf_rect& r,quantapdf_rect const& b)
     r.x0=std::min(r.x0,b.x0); r.y0=std::min(r.y0,b.y0);
     r.x1=std::max(r.x1,b.x1); r.y1=std::max(r.y1,b.y1);
 }
+// A BT/ET pair is the smallest independently editable text object. Keep
+// it intact and infer continuity only between adjacent compatible objects.
+void detect_paragraphs(projection& p,quantapdf_pdf_paragraph_frame** out_frames,
+                       size_t* out_count,char** out_utf8)
+{
+    auto const& chars=p.characters;
+    auto const& owners=p.detection->owners;
+    need(chars.size()==owners.size(),QUANTAPDF_ERROR_BACKEND);
+    std::vector<quantapdf_pdf_paragraph_frame> frames;
+    std::string strings;
+    font const* previous_face=nullptr;
+    double last_baseline=0,margin=0;
+    for(size_t first=0;first<chars.size();) {
+        size_t end=first+1u;
+        while(end<chars.size() && owners[end].parent==owners[first].parent &&
+              owners[end].index==owners[first].index)++end;
+        auto const& start=chars[first];
+        const double em=start.font_size;
+        double left=start.quad.ul.x,right=left;
+        bool visible=false,uniform=start.face!=nullptr;
+        for(size_t i=first;i<end;++i) {
+            const auto& c=chars[i];
+            visible|=c.codepoint>32u;
+            uniform&=c.face==start.face && c.argb==start.argb &&
+                c.font_size==start.font_size && c.codepoint!=0;
+            left=std::min(left,c.quad.ul.x);
+            right=std::max(right,c.quad.ur.x);
+        }
+        const double bottom=chars[end-1u].baseline;
+        if(!visible || !uniform || left<0 || right<=left || right>p.geometry->public_width ||
+           start.baseline<em || bottom<start.baseline || bottom>p.geometry->public_height) {
+            previous_face=nullptr;
+            first=end;
+            continue;
+        }
+
+        quantapdf_pdf_paragraph_frame frame{};
+        quantapdf_qpdf_paint_path(p.detection,first,&frame.frame.path);
+        frame.frame.bounds={left,start.baseline-em,right,bottom};
+        frame.font_size=start.font_size;
+        frame.argb=start.argb;
+        bool join=false;
+        if(!frames.empty()) {
+            auto const& prev=frames.back();
+            const double down=(start.baseline-last_baseline)/em;
+            const double gap=(left-prev.frame.bounds.x1)/em;
+            const bool same_line=std::abs(down)<=0.15 && gap>=-0.05 && gap<=0.75;
+            const bool next_line=down>=0.75 && down<=1.8 && std::abs(left-margin)<=1.25*em;
+            join=previous_face==start.face && prev.font_size==frame.font_size &&
+                prev.argb==frame.argb && (same_line || next_line);
+            frame.paragraph_index=prev.paragraph_index+(join?0u:1u);
+        }
+        if(!join)margin=left;
+        previous_face=start.face;
+        last_baseline=bottom;
+        frame.text_offset=strings.size();
+        for(size_t i=first;i<end;++i) {
+            if(i!=first && chars[i].break_before)strings+='\n';
+            utf8(strings,chars[i].codepoint);
+        }
+        frame.text_size=strings.size()-frame.text_offset;
+        strings+='\0';
+        supported(frames.size()<64u*1024u*1024u/sizeof(frame));
+        frames.push_back(frame);
+        first=end;
+    }
+    if(frames.empty())return;
+    const size_t bytes=frames.size()*sizeof(frames.front());
+    std::unique_ptr<void,decltype(&std::free)> buffer(std::malloc(bytes),std::free);
+    need(buffer!=nullptr,QUANTAPDF_ERROR_NOMEM);
+    auto* text=static_cast<char*>(std::malloc(strings.size()));
+    need(text!=nullptr,QUANTAPDF_ERROR_NOMEM);
+    std::memcpy(text,strings.data(),strings.size());
+    std::memcpy(buffer.get(),frames.data(),bytes);
+    *out_frames=static_cast<quantapdf_pdf_paragraph_frame*>(buffer.release());
+    *out_count=frames.size();
+    *out_utf8=text;
+}
+
 void dispose_text(quantapdf_text_page *p)
 {
     if(!p) return;
@@ -1603,7 +1781,8 @@ public:
     source_outline_reader(Obj resources,double left,double bottom,double height,bool swap_axes,source_text_seed seed,
                           const std::vector<source_text_seed>& saved,
                           source_mixed_callbacks callbacks) :
-        p(resources),tokens(p,resources,outline_graphics(seed),0u,saved_graphics(saved))
+        p(resources,callbacks.redaction?&callbacks.redaction->geometry:nullptr),
+        tokens(p,resources,outline_graphics(seed),0u,saved_graphics(saved))
     {p.outline_mode=true;p.outline_left=left;p.outline_bottom=bottom;p.outline_height=height;p.outline_swap_axes=swap_axes;p.source_mixed=callbacks;}
     quantapdf_status consume(Obj object) override {return outline_result([&]{tokens.handleObject(object);});}
     quantapdf_status draw_form(Obj form) override {return outline_result([&]{tokens.draw_form(form);});}
@@ -1635,6 +1814,35 @@ extern "C" quantapdf_status quantapdf_qpdf_extract_text(quantapdf_qpdf_document 
       catch(std::bad_alloc const&) { return QUANTAPDF_ERROR_NOMEM; }
       catch(std::length_error const&) { return QUANTAPDF_ERROR_UNSUPPORTED; }
       catch(QPDFExc const&) { return QUANTAPDF_ERROR_FORMAT; }
+      catch(std::runtime_error const&) { return QUANTAPDF_ERROR_FORMAT; }
+      catch(...) { return QUANTAPDF_ERROR_BACKEND; }
+}
+
+extern "C" quantapdf_status quantapdf_qpdf_detect_paragraphs(
+    quantapdf_qpdf_edit* edit,int page_index,quantapdf_pdf_paragraph_frame** frames,
+    size_t* count,char** text)
+{
+    try {
+        QPDF* pdf=nullptr;
+        auto status=quantapdf_qpdf_borrow_edit(edit,&pdf);
+        if(status!=QUANTAPDF_OK)return status;
+        quantapdf_qpdf_page_geometry geometry{};
+        status=quantapdf_qpdf_load_page_geometry(*pdf,page_index,&geometry);
+        if(status!=QUANTAPDF_OK)return status;
+        auto resources=quantapdf_qpdf_inherited_value(geometry.page,"/Resources");
+        if(resources.isNull())resources=Obj::newDictionary();
+        need(resources.isDictionary());
+        auto index=quantapdf_qpdf_make_paint_index(resources);
+        projection p(resources,&geometry);
+        p.detection=index.get();
+        p.content(geometry.page.getKey("/Contents"),resources,graphics{},0u);
+        index->finish();
+        detect_paragraphs(p,frames,count,text);
+        return QUANTAPDF_OK;
+    } catch(failure const& e) { return e.status; }
+      catch(std::bad_alloc const&) { return QUANTAPDF_ERROR_NOMEM; }
+      catch(std::length_error const&) { return QUANTAPDF_ERROR_UNSUPPORTED; }
+      catch(QPDFExc const& e) { return quantapdf_status_from_qpdf(e); }
       catch(std::runtime_error const&) { return QUANTAPDF_ERROR_FORMAT; }
       catch(...) { return QUANTAPDF_ERROR_BACKEND; }
 }

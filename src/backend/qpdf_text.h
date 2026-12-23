@@ -12,6 +12,7 @@
 #include <vector>
 struct quantapdf_qpdf_paint_index;
 namespace quantapdf::detail {
+struct redaction_page;
 struct source_outline_glyph { std::vector<quantapdf_composer_path_command> commands; };
 struct source_outline_paint {
     std::vector<source_outline_glyph> glyphs; uint32_t argb;
@@ -67,6 +68,7 @@ struct source_mixed_callbacks {
     void (*on_knockout)(void*,size_t count)=nullptr;
     quantapdf_qpdf_paint_index *form_index=nullptr;
     size_t (*paint_count)(void*)=nullptr;
+    redaction_page* redaction=nullptr;
 };
 /* Reuses the existing observation interpreter on the SAME token callback
  * stream. It never parses/reopens source bytes or returns font/QPDF owners.

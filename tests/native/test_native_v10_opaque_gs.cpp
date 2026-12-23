@@ -184,7 +184,11 @@ static const scenario cases[]={
     {"group-no-K","<< /S /Transparency /I true /CS /DeviceRGB >>",
         opaque_state,black_paint,QUANTAPDF_OK,false},
     {"group-nonisolate","<< /S /Transparency /I false /CS /DeviceRGB >>",
-        opaque_state,black_paint,QUANTAPDF_ERROR_UNSUPPORTED,false},
+        opaque_state,black_paint,QUANTAPDF_OK,false},
+    {"group-defaults","<< /S /Transparency >>",
+        opaque_state,black_paint,QUANTAPDF_OK,false},
+    {"group-no-I","<< /S /Transparency /CS /DeviceRGB >>",
+        opaque_state,black_paint,QUANTAPDF_OK,false},
     {"group-knockout","<< /S /Transparency /I true /K true /CS /DeviceRGB >>",
         opaque_state,black_paint,QUANTAPDF_ERROR_UNSUPPORTED,false},
     {"group-cmyk","<< /S /Transparency /I true /CS /DeviceCMYK >>",
@@ -316,9 +320,9 @@ static int run(const std::string& original)
     CHECK(data!=nullptr && count==original_rgb.size() &&
           std::memcmp(data,original_rgb.data(),count)==0);
     quantapdf_drop_bitmap(retained);
-    CHECK(positives==11u && refusals==14u);
+    CHECK(positives==14u && refusals==13u);
     std::printf("Native original opaque gs/group: 1 real external solid-black, "
-                "8 generated black positives, 2 half-opacity gray, 14 exact atomic refusals\n");
+                "11 generated black positives, 2 half-opacity gray, 13 exact atomic refusals\n");
     return EXIT_SUCCESS;
 }
 #include "native_ttf_public_cases.h"

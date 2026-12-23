@@ -98,7 +98,7 @@ static int clip_dag_acyclic(
     const quantapdf_composer_clip_state *clip;
     size_t i;
     if (id == 0u || id > registry->clip_count ||
-        depth >= 8u || *visits >= 1024u)
+        depth >= 8u || *visits >= QUANTAPDF_CLIP_MAX_VISITS)
         return 0;
     ++*visits;
     for (i = 0u; i < depth; ++i) {

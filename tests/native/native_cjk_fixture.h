@@ -35,10 +35,10 @@ inline Obj cmap(QPDF& pdf,const std::string& sections,bool unicode,std::string n
     return stream;
 }
 
-inline std::string composite(const std::string& text,bool form,auto configure)
+inline std::string composite(const std::string& text,bool form,auto configure,bool editable=false)
 {
     const auto path=std::filesystem::path(__FILE__).parent_path().parent_path()/
-                    "fixtures"/"fonts"/"QuantaGrid.ttf";
+                    "fixtures"/"fonts"/(editable?"QuantaGridEdit.ttf":"QuantaGrid.ttf");
     std::ifstream file(path,std::ios::binary);
     const std::string ttf{std::istreambuf_iterator<char>(file),{}};
     const auto bytes=native_pdf_font_program(ttf);
@@ -74,7 +74,7 @@ inline std::string composite(const std::string& text,bool form,auto configure)
 }
 
 inline std::string original(const std::string& codes=encoding,const std::string& text=show,
-    const std::string& unicode=unicode_map,bool form=false,const std::string& extra="")
+    const std::string& unicode=unicode_map,bool form=false,const std::string& extra="",bool editable=false)
 {
     return composite(text,form,[&](QPDF& pdf,Obj font) {
         auto map=cmap(pdf,codes,false);
@@ -82,7 +82,7 @@ inline std::string original(const std::string& codes=encoding,const std::string&
         for(const auto& key:dict.getKeys())map.getDict().replaceKey(key,dict.getKey(key));
         font.replaceKey("/Encoding",map);
         if(!unicode.empty())font.replaceKey("/ToUnicode",cmap(pdf,unicode,true));
-    });
+    },editable);
 }
 
 inline Obj derived(QPDF& pdf,Obj parent,const std::string& delta,bool unicode,std::string name={})

@@ -185,6 +185,57 @@ static int region_cases(const std::string& filename)
     return EXIT_SUCCESS;
 }
 
+static int clipped_scanline_cases(const std::string& filename)
+{
+    using namespace native_graphics_fixture;
+    // At 16 pixels per point, a page crosses a scan block and a half-point
+    // strip uses the point sampler. Compare the two at every RGB(A) pixel,
+    // including a curved edge, an even-odd hole and overlapping mask paints.
+    const char *paint="0 0 m 0 5 12 5 12 0 c h 3 1 5 1.25 re W* n "
+                      "0.1 0.4 0.8 rg /Alpha gs 0 0 12 4 re f";
+    const char *mask="/Half gs 0 0 9 4 re f .7 g /Quarter gs 3 0 m 4 5 11 5 12 0 c h f";
+    for(bool luminosity:{false,true}) {
+        const auto sample=create_alpha_group(paint,mask,luminosity?
+            "<< /Subtype /Form /BBox [0 0 12 4] /Group << /S /Transparency /CS /DeviceGray /K true >> >>":
+            "<< /Subtype /Form /BBox [0 0 12 4] /Group << /S /Transparency /I true >> >>",
+            luminosity?"<< /S /Luminosity /BC [.25] /TR << /FunctionType 2 /Domain [0 1] /N 2 >> >>":
+                       "<< /S /Alpha >>");
+        CHECK(write_pdf(filename,sample.bytes));
+        quantapdf_document *doc=nullptr;
+        quantapdf_page *page=nullptr;
+        OK(quantapdf_open(filename.c_str(),nullptr,&doc));
+        CHECK(std::remove(filename.c_str())==0);
+        OK(quantapdf_load_page(doc,0,&page));
+        quantapdf_close(doc);
+        for(int alpha:{0,1}) {
+            quantapdf_render_options opts{1152,0,0,{},alpha};
+            quantapdf_bitmap *full=nullptr;
+            OK(quantapdf_render_page_with_options(page,&opts,&full));
+            const unsigned char *reference=nullptr;
+            size_t bytes=0;
+            OK(quantapdf_bitmap_data(full,&reference,&bytes));
+            const size_t channels=3u+alpha;
+            CHECK(bytes==192u*64u*channels);
+            CHECK(reference[channels*(192*48+20)]!=reference[channels*(192*40+84)]);
+            opts.clip_enabled=1;
+            for(size_t x=0;x<192;x+=8) {
+                opts.clip={double(x)/16,0,double(x+8)/16,4};
+                quantapdf_bitmap *strip=nullptr;
+                OK(quantapdf_render_page_with_options(page,&opts,&strip));
+                const unsigned char *pixels=nullptr;
+                OK(quantapdf_bitmap_data(strip,&pixels,&bytes));
+                CHECK(bytes==8u*64u*channels);
+                for(size_t y=0;y<64;++y)
+                    CHECK(std::memcmp(pixels+8*y*channels,reference+(192*y+x)*channels,8*channels)==0);
+                quantapdf_drop_bitmap(strip);
+            }
+            quantapdf_drop_bitmap(full);
+        }
+        quantapdf_drop_page(page);
+    }
+    return EXIT_SUCCESS;
+}
+
 static int alpha_group_cases(const std::string& filename)
 {
     using namespace native_graphics_fixture;
@@ -964,6 +1015,7 @@ static int graphics_state_cases(const std::string& filename)
     }
     CHECK(renders==240u && failures==16u);
     CHECK(alpha_group_cases(filename)==EXIT_SUCCESS);
+    CHECK(clipped_scanline_cases(filename)==EXIT_SUCCESS);
     CHECK(transparent_page_cases(filename)==EXIT_SUCCESS);
     CHECK(region_cases(filename)==EXIT_SUCCESS);
     std::printf("Dynamic q/Q: %zu full RGB renders, 4097 frames, long state traffic, split/encrypted streams, %zu atomic errors\n",renders,failures);

@@ -108,6 +108,8 @@ and object indices start at zero. These calls return `QUANTAPDF_OK` on success.
 | `quantapdf_pdf_edit_object_delete` | Remove the occurrence at the supplied page and object indices. Subsequent indices shift down by one. Enumerate again before choosing another object. |
 | `quantapdf_pdf_edit_object_replace` | Pass the page index, object index, displayed top-left origin and a borrowed single-page Composer. The inserted Form occupies that index in paint order. The caller can release the Composer immediately after the call. |
 | `quantapdf_pdf_edit_reflow_text` | [Replace multiple text blocks](#reflowing-text-across-frames) on one page with a UTF-8 paragraph using one registered TrueType font. |
+| `quantapdf_pdf_edit_export_redacted` | [Export a native PDF](#exporting-a-redacted-native-pdf) with selected regions removed. Keep searchable text and vectors where supported. |
+| `quantapdf_pdf_edit_export_redacted_raster` | [Export an image-only PDF](#exporting-a-redacted-image-copy) at an explicit DPI. |
 
 The list follows top-level content stream order. A text block runs from
 `BT` through `ET` and contains at least one show operator. A painted path
@@ -316,9 +318,207 @@ working page unchanged, so the caller can adjust the frames or style and retry.
 The call accepts up to 1,024 frames and 111,111 UTF-8 bytes. The page and
 selected Form invocations share an 8 MiB decoded content budget before and
 after the change. The application chooses the paragraph, frame geometry and
-one style. There is no automatic paragraph detection, cross-page flow,
-bidirectional layout or complex script shaping. Reflow is unsuitable for
-secure redaction.
+one style. Bidirectional layout and complex script shaping are unsupported.
+Reflow is unsuitable for secure redaction.
+
+### Paragraph detection and cross-page reflow
+
+`quantapdf_pdf_edit_detect_paragraphs(edit, page_index, &items, &count, &utf8)`
+reads one working page without modifying it. It returns one candidate per
+eligible text object in paint order. Each item contains a zero-based
+`paragraph_index`, a reusable `frame` with a path and estimated bounds,
+the displayed font size, the fill ARGB and a byte offset and length into
+`utf8`. Each byte range is followed by a NUL. Use the supplied lengths.
+The caller owns both detached arrays and frees each with `quantapdf_free`.
+No candidates yields success with two null pointers and zero count. On
+failure the outputs are also empty.
+
+```c
+quantapdf_status inspect_paragraphs(quantapdf_pdf_edit *edit, int page,
+    void (*visit)(const quantapdf_pdf_paragraph_frame *, const char *, size_t))
+{
+    quantapdf_pdf_paragraph_frame *items = NULL;
+    size_t count = 0;
+    char *utf8 = NULL;
+    if (!visit) return QUANTAPDF_ERROR_ARGUMENT;
+    quantapdf_status status = quantapdf_pdf_edit_detect_paragraphs(
+        edit, page, &items, &count, &utf8);
+    if (status != QUANTAPDF_OK) return status;
+    for (size_t i = 0; i < count; ++i)
+        visit(&items[i], utf8 + items[i].text_offset, items[i].text_size);
+    quantapdf_free(utf8);
+    quantapdf_free(items);
+    return QUANTAPDF_OK;
+}
+```
+
+The visitor in this example must copy any text or frames needed after the
+function returns. Pass the reviewed frame values to the reflow call.
+
+The detector follows ordinary Forms and groups consecutive horizontal
+text objects by font, size, color, baseline spacing and indentation.
+One text object always stays together, even if it spans several lines.
+Mixed-style, tilted, invisible, off-page and empty objects can be skipped.
+Marked content and unsupported extraction or editing operators can reject
+the page. This is a geometric estimate. It does not perform OCR, recover
+semantic reading order, infer connections across pages or measure unused
+column width. Check the paths, bounds and line spacing before applying an edit.
+
+`quantapdf_pdf_edit_reflow_pages` accepts distinct existing pages in the
+order supplied by the caller. Each entry borrows a nonempty frame array.
+The UTF-8 text, font and options follow the single-page rules above. The
+1,024-frame limit and input and decoded-content budgets apply across the
+entire call. No page is inserted or removed. Repeated pages, empty groups
+and invalid targets return `QUANTAPDF_ERROR_ARGUMENT`. Overflow returns
+`QUANTAPDF_ERROR_UNSUPPORTED` without changing any page. On success,
+`quantapdf_pdf_edit_snapshot` retains searchable text and vector graphics.
+
+```c
+quantapdf_status rewrite_two_pages(quantapdf_pdf_edit *edit,
+    const quantapdf_pdf_text_frame *first, size_t nfirst,
+    const quantapdf_pdf_text_frame *second, size_t nsecond,
+    const char *text, const quantapdf_composer *fonts,
+    const quantapdf_composer_embedded_text_options *style)
+{
+    const quantapdf_pdf_flow_page pages[] = {
+        {0, first, nfirst}, {1, second, nsecond}
+    };
+    return quantapdf_pdf_edit_reflow_pages(edit, pages, 2, text, fonts, style);
+}
+```
+
+### Exporting a redacted native PDF
+
+Call `quantapdf_pdf_edit_export_redacted` to create an independent copy of
+the whole working document. The call borrows the edit and an array of 1 to
+1,024 rectangles. Each rectangle uses a zero-based page index and displayed
+page points measured right and down from the top left. No DPI is needed.
+
+```c
+quantapdf_status export_searchable_copy(quantapdf_pdf_edit *edit,
+    quantapdf_output **out)
+{
+    const quantapdf_pdf_redaction regions[] = {
+        {0, {36, 122, 316, 207}}, {1, {325, 620, 552, 703}}
+    };
+    return quantapdf_pdf_edit_export_redacted(edit, regions, 2, out);
+}
+```
+
+On `QUANTAPDF_OK`, save the returned output separately with
+`quantapdf_output_save_file` and release it with `quantapdf_drop_output`.
+The edit, source, prior outputs and later ordinary snapshots remain unchanged.
+The export rebuilds every page, including pages without rectangles. It
+recreates resources from supported drawing operations. It omits the source
+catalog, metadata, attachments, actions, tags, form structure, original font
+programs, encryption and revision history. Protect the new file separately.
+
+Both exports accept empty annotation arrays and discard links with no
+normal appearance and an explicit zero-width border. When annotations are
+present, the exporter snapshots the current edit and flattens supported
+widget appearances on that private copy. The resulting paints are subject
+to the same removal rules as page content. Interactive fields never survive.
+XFA, `/NeedsRendering true`, widgets requiring new appearances and other
+unsupported annotations fail the whole export, even on unselected pages.
+
+| Page content | What the native export does |
+| --- | --- |
+| Filled TrueType text | Remove the whole glyph when its cell or conservative outline bounds intersect a region. Omit invisible mode 3 and zero-opacity text. Rebuild surviving outlines, positions and Unicode mappings. Each retained glyph needs one supported Unicode scalar. |
+| Upright, axis-aligned gray or RGB images | Clear intersecting decoded samples per placement, rounding outward to whole texels. Clear matching alpha samples and discard hidden colors under zero alpha. Retained images require non-interpolated 8-bit samples and any supported alpha plane must have matching dimensions. |
+| Solid vector paths | Subtract the union of regions from the visible geometry. Preserve disjoint paths. Clip lines and cubic fills with their winding rule. Expand intersecting supported positive-width strokes into filled outlines before cutting. |
+| Vector clipping | Cut the paint and each retained clipping path independently. Preserve winding, holes and intersections of successive `W` and `W*` clips. |
+| Transparency | Preserve supported constant fill and stroke alpha and blend modes. Merge overlapping knockout text within a common font and transform basis. Reduce a single rectangular soft-mask paint to coverage and opacity where possible. Rebuild supported multi-paint alpha and luminosity masks from cut vector geometry. |
+
+Within vector soft masks the exporter preserves paint order, knockout,
+opacity, projected luminosity and numeric exponential or stitching transfer
+functions. It rejects sampled tables and calculator programs to avoid
+copying source streams. A rebuilt clip graph may contain at most 1,024
+node visits per root, counting repeated references. The exporter also
+limits subdivision work and repeated emission of shared clip geometry.
+
+The exporter checks each retained physical font, including installed CJK
+substitutes on Windows. It accepts only `OS/2.fsType` values 0 and 8 and
+preserves that value in the new subset. Missing flags, preview-only,
+restricted, bitmap-only and no-subsetting fonts cannot supply retained
+outlines. A font used only for removed glyphs needs no embedding rights
+check. Local rendering and the explicit raster export do not embed fonts.
+Check the font license separately. See Microsoft's
+[OpenType embedding flags](https://learn.microsoft.com/en-us/typography/opentype/spec/os2#fstype)
+and [font redistribution FAQ](https://learn.microsoft.com/en-us/typography/fonts/font-faq).
+
+The exporter places opaque black markers after removing the affected
+content. Removing a marker from the result does not restore that content.
+Nested Forms are expanded into individual paints. Stroke tessellation and
+curve subdivision can change edges slightly. Font hinting, exact color
+rounding, text grouping and object indices can change. Reopen the result
+and enumerate its objects again before editing.
+
+Export and rasterization have separate work limits. A page with many
+curves or overlapping masks can export successfully while a full-page
+render returns `QUANTAPDF_ERROR_UNSUPPORTED`. For visual review, request
+smaller regions with `quantapdf_render_page_with_options` and check each
+result. The exporter never changes the document to an image to fit a
+render budget.
+
+Null inputs, empty requests, invalid indices and invalid or out-of-page
+rectangles return `QUANTAPDF_ERROR_ARGUMENT`. Unsupported pages can return
+`QUANTAPDF_ERROR_UNSUPPORTED`, including unselected pages. Examples include
+text used as a clip, device-dependent zero-width hairlines, knockout
+groups in ordinary page content and unsupported mask functions. Native source
+budgets apply, with at most 1,024 pages and 256 MiB of intermediate page PDFs.
+Malformed inputs and allocation failures propagate their status. Any failure
+leaves a supplied output pointer null. There is no automatic raster export.
+
+**Review all pages before sharing.** Mark every occurrence, including
+repeated images, overprinted content and other copies. Each region applies
+only to its specified location. Content outside them can still be extracted,
+including text covered by other paints or drawn in the background color.
+The exporter does not detect secrets, validate the meaning of a font's
+Unicode map or remove data encoded in retained artwork. Check the rendered
+pages, extracted text and surviving resources against the disclosure policy.
+
+### Exporting a redacted image copy
+
+Use `quantapdf_pdf_edit_export_redacted_raster` only when the recipient
+should receive an image-only copy. This is a separate export. Normal
+snapshots, page extraction and text reflow never invoke it.
+
+```c
+quantapdf_status export_review_copy(quantapdf_pdf_edit *edit,
+    quantapdf_output **out)
+{
+    const quantapdf_pdf_redaction regions[] = {
+        {0, {36, 122, 316, 207}}, {1, {325, 620, 552, 703}}
+    };
+    return quantapdf_pdf_edit_export_redacted_raster(edit, regions, 2, 96, out);
+}
+```
+
+The export borrows 1 to 1,024 regions in displayed page points. It renders
+every working page at the requested positive finite DPI. The mask covers
+intersecting pixels with an additional one-pixel margin for rounding.
+A fresh Composer receives only page sizes and opaque RGB samples. Every
+page becomes an image, including pages without masks. No original text,
+links, attachments, metadata, form controls or document history are copied.
+The input, working edit and all prior snapshots still contain their data.
+Save the returned output separately and release it with
+`quantapdf_drop_output`. A later ordinary snapshot remains unredacted.
+
+Invalid page indices or nonpositive or out-of-page rectangles return
+`QUANTAPDF_ERROR_ARGUMENT`. The native renderer must accept every page.
+The same [form and annotation checks](#exporting-a-redacted-native-pdf)
+apply before rendering. Render and Composer resource limits apply.
+The call returns no output on any failure. Choose DPI to suit the recipient.
+For native reopening, each page image must fit the native decoded-image
+budget of 1,000,000 pixels.
+
+**Review the exported pages before sharing.** Callers must identify every
+occurrence and cover the complete visible content, including overhanging
+glyphs and repeated images. Text detection does not identify secrets.
+The export cannot remove information outside the selected regions or
+prevent inference from surrounding content. For background on the separate
+tasks of removing visible and hidden data, see
+[Adobe's redaction guide](https://helpx.adobe.com/acrobat/desktop/protect-documents/redact-pdfs/redact.html).
 
 ## Build and package
 
@@ -558,6 +758,9 @@ substitute, an unknown CID or a sequence requiring multiple scalars returns
 up to 32 family and weight pairs and 64 MiB of font tables per projection.
 For consistent results across computers and on other platforms, embed
 the required TrueType glyphs. Text extraction never needs an installed font.
+When [exporting a redacted native PDF](#exporting-a-redacted-native-pdf),
+the exporter embeds new subsets of retained glyphs and checks the
+embedding flags of each actual substitute.
 
 ## Transformed text
 
@@ -721,8 +924,11 @@ widths up to 2,048 user units and miter limits up to 1,000. Curve
 subdivision is limited to 16 levels. Ordinary page scenes share a limit
 of 65,536 flattened edges. The raster work budget per request is
 `max(8,000,000, 64 × width × height)` using the requested bitmap dimensions.
-All draws share that budget. Repeated overpainting or complex clipping
-can exhaust it even when the bitmap fits. The edge buffer
+All draws share that budget. Wide fills can reuse scanline crossings for
+vector clips and soft masks. The renderer keeps individual samples through
+clipping and mask compositing, then combines them into pixels. Each block
+draws from the same request budget. Repeated overpainting or complex
+clipping can still exhaust it even when the bitmap fits. The edge buffer
 starts at 512 entries and grows only when a draw or clip needs more.
 Each stroke permits 65,536 steps for dash measurement and transitions.
 Exceeding these limits, singular pens, interior stationary points,

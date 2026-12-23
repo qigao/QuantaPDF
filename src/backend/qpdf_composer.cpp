@@ -1686,7 +1686,7 @@ void append_clip_content_bounded(
     std::size_t depth,
     std::size_t& visits)
 {
-    if (depth >= 8u || visits >= 1024u)
+    if (depth >= 8u || visits >= QUANTAPDF_CLIP_MAX_VISITS)
         throw std::logic_error("clip graph traversal budget exceeded");
     ++visits;
     if (clip.kind == QUANTAPDF_COMPOSER_CLIP_PATH_INTERNAL) {
@@ -1902,12 +1902,12 @@ std::string page_content(
 
 quantapdf_status quantapdf_qpdf_layout_paragraph(
     QPDF& pdf, const quantapdf_backend_paragraph& paragraph,
+    std::span<const quantapdf_pdf_text_frame> frames,
     quantapdf_reflow_content& content)
 {
     using namespace quantapdf::detail;
     auto const& font = *paragraph.font;
     auto const& options = *paragraph.options;
-    std::span frames(paragraph.frames, paragraph.frame_count);
     ttf_font_face face;
     auto status = ttf_font_face::parse(font.data, font.size, &face);
     if (status != QUANTAPDF_OK)

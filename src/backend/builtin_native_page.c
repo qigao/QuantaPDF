@@ -67,6 +67,34 @@ cleanup:
     return status;
 }
 
+static quantapdf_status render_ir(quantapdf_ir *ir,
+    const quantapdf_native_page_limits *limits,const quantapdf_native_page_device *device,
+    quantapdf_context_lease_internal *lease,quantapdf_ir_raster_image *out)
+{
+    quantapdf_native_source_page_v1 prepared={0};
+    quantapdf_status status=quantapdf_native_source_page_prepare_context_v1(
+        ir,&limits->raster,device,lease,&prepared);
+    if(status==QUANTAPDF_OK)
+        status=quantapdf_native_source_page_execute_v1(&prepared,NULL,out);
+    quantapdf_native_source_page_dispose_v1(&prepared);
+    quantapdf_ir_dispose(ir);
+    return status;
+}
+
+quantapdf_status quantapdf_native_render_edit_page(
+    void *builtin_edit,int page_index,float dpi,quantapdf_context_lease_internal *lease,
+    double *width,double *height,quantapdf_ir_raster_image *out)
+{
+    quantapdf_ir ir={0};
+    const quantapdf_native_page_device device={.page_index=(size_t)page_index,.dpi=dpi};
+    quantapdf_status status=quantapdf_qpdf_edit_page_to_ir(builtin_edit,page_index,
+        &quantapdf_native_default_limits.source,&ir,0,NULL);
+    if(status!=QUANTAPDF_OK)return status;
+    *width=ir.source_canvas.width_points;
+    *height=ir.source_canvas.height_points;
+    return render_ir(&ir,&quantapdf_native_default_limits,&device,lease,out);
+}
+
 quantapdf_status quantapdf_builtin_render_page(
     void *builtin_page,
     const quantapdf_native_page_limits *limits,
@@ -75,16 +103,9 @@ quantapdf_status quantapdf_builtin_render_page(
     quantapdf_ir_raster_image *out)
 {
     quantapdf_ir ir={0};
-    quantapdf_native_source_page_v1 prepared={0};
     memset(out,0,sizeof(*out));
     const quantapdf_builtin_page_view page=quantapdf_builtin_page_borrow(builtin_page);
     quantapdf_status status=quantapdf_qpdf_page_to_ir(page.document,page.page_index,&limits->source,&ir);
-    if(status==QUANTAPDF_OK)
-        status=quantapdf_native_source_page_prepare_context_v1(
-            &ir,&limits->raster,device,lease,&prepared);
-    if(status==QUANTAPDF_OK)
-        status=quantapdf_native_source_page_execute_v1(&prepared,NULL,out);
-    quantapdf_native_source_page_dispose_v1(&prepared);
-    quantapdf_ir_dispose(&ir);
-    return status;
+    if(status!=QUANTAPDF_OK)return status;
+    return render_ir(&ir,limits,device,lease,out);
 }

@@ -52,8 +52,8 @@ enum quantapdf_content_action {
 struct quantapdf_ir;
 struct quantapdf_composer_font_state;
 typedef struct quantapdf_backend_paragraph {
-    const quantapdf_pdf_text_frame *frames;
-    size_t frame_count;
+    const quantapdf_pdf_flow_page *pages;
+    size_t page_count;
     const char *text;
     const struct quantapdf_composer_font_state *font;
     const quantapdf_composer_embedded_text_options *options;
@@ -73,7 +73,17 @@ typedef struct quantapdf_backend_content_request {
 
 /* An edit owns its independent state and retains this immutable table.
  * Neither state nor table may borrow the source document after begin succeeds. */
+struct quantapdf_qpdf_page_limits;
 typedef struct quantapdf_backend_edit_ops {
+    /* A non-null result owns a temporary edit for this export only. */
+    quantapdf_status (*prepare_redaction)(void *edit, void **out_copy);
+    quantapdf_status (*redact)(void *edit, int page_count,
+        const quantapdf_pdf_redaction *regions, size_t region_count,
+        const struct quantapdf_qpdf_page_limits *limits, unsigned char **data, size_t *size);
+    quantapdf_status (*page_count)(void *edit, int *count);
+    quantapdf_status (*detect_paragraphs)(
+        void *edit, int page_index, quantapdf_pdf_paragraph_frame **frames,
+        size_t *count, char **text);
     quantapdf_status (*content)(
         void *edit, int page_index, const quantapdf_backend_content_request *request);
     quantapdf_status (*snapshot)(

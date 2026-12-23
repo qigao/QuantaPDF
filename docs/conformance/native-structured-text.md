@@ -36,6 +36,9 @@ Output remains in source operator order, using the documented plain-text
 baseline/gap inference. Newlines become line boundaries instead of searchable
 characters. The current grouping creates one block with ordered lines and
 style spans; it does not reconstruct semantic paragraphs, columns or bidi.
+The separate [edit-time paragraph detector](../native-sdk.md#paragraph-detection-and-cross-page-reflow)
+uses these cells and text object paths to suggest groups without changing
+the block layout of structured snapshots.
 Bidi levels and flags remain zero. Reading-order reconstruction, vertical
 writing, ActualText, shaping and outline-specific geometry remain follow-up.
 
