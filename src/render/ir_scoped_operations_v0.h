@@ -17,7 +17,7 @@ extern "C" {
  * Only one page, no stroke, no groups/soft-mask/intersection DAG, and
  * no unsupported resources. Entirely borrowed IR, detached malloc-owned
  * RGBA8 output. On any failure, output is reset and no partial pixels
- * escape. No PDFium/qpdf fallback or public ABI change. */
+ * escape. No renderer fallback or public ABI change. */
 quantapdf_status quantapdf_ir_raster_scoped_operations_v0(
     const quantapdf_ir *ir, size_t page_index,
     const quantapdf_ir_raster_v1_limits *limits,

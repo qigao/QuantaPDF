@@ -17,7 +17,7 @@ extern "C" {
  *
  * Every resource must be reachable, all image input, destination sampling
  * and geometry work must fit explicit budgets. No text, Form, Stroke,
- * XObject decoding, implicit alpha group, other GS, or PDFium/qpdf fallback.
+ * XObject decoding, implicit alpha group, other GS, or renderer fallback.
  * This is NOT the public page render API or an all-PDF compatibility mode.
  * Borrowed IR is never modified, and failure publishes a zeroed output. */
 typedef struct quantapdf_ir_raster_scoped_mixed_v5_limits {
@@ -165,7 +165,7 @@ quantapdf_status quantapdf_ir_raster_scoped_mixed_v5_compound_clip_states_device
  * The SAME V5/V1 4x4 painter charges a strict half-share of the
  * unchanged total sample cap to each operation. Old compound/two-GS
  * wrappers retain the previous full-page work billing and refusals.
- * Not a general GS, DAG, PDFium or additional renderer interface. */
+ * Not a general GS, DAG or additional renderer interface. */
 quantapdf_status quantapdf_ir_raster_scoped_mixed_v5_two_gs_visible_work_device_viewport(
     const quantapdf_ir *ir,size_t page_index,
     const quantapdf_ir_raster_scoped_mixed_v5_limits *limits,

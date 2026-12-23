@@ -1,7 +1,5 @@
-/* Test-only PDFium oracle. Production native IR raster has no PDFium/qpdf
- * linkage. This executable deliberately links both for differential testing.
- * Compare semantics at selected interior samples and bound the error on
- * antialiased edges instead of claiming cross-renderer bitwise equality. */
+/* Compare direct rasterization of fills with the same scene
+ * exported by Composer and rendered through the public API. */
 #include "render/ir_raster_v1.h"
 #include "backend/qpdf_composer.h"
 
@@ -87,14 +85,14 @@ void save(const char *name, const unsigned char *data, size_t size)
     CHECK(std::fclose(f) == 0);
 }
 
-struct pdfium_pixels {
+struct export_pixels {
     int width = 0, height = 0, stride = 0, components = 0;
     std::vector<unsigned char> bytes;
 };
 
-pdfium_pixels render_pdfium(const char *name)
+export_pixels render_export(const char *name)
 {
-    pdfium_pixels out;
+    export_pixels out;
     quantapdf_document *doc = nullptr;
     quantapdf_page *page = nullptr;
     quantapdf_bitmap *bitmap = nullptr;
@@ -142,7 +140,7 @@ void compare(scene& s, const char *name,
     CHECK(pdf != nullptr && pdf_size > 0u);
     save(name, pdf, pdf_size);
     std::free(pdf);
-    pdfium_pixels reference = render_pdfium(name);
+    export_pixels reference = render_export(name);
     CHECK(std::remove(name) == 0);
 
     for (size_t y = 0; y < side; ++y) {
@@ -166,7 +164,7 @@ void compare(scene& s, const char *name,
     double mean_error = total_error / (double)(side * side * 3u);
     if (mean_error > 10.0 || large_mismatch > side * side / 12u) {
         std::fprintf(stderr,
-            "%s: PDFium/native mismatch: mean=%.3f, changed=%zu/%zu\n",
+            "%s: export/IR mismatch: mean=%.3f, changed=%zu/%zu\n",
             name, mean_error, large_mismatch, side * side);
         CHECK(false);
     }

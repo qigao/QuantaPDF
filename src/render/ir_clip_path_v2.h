@@ -12,7 +12,7 @@ extern "C" {
  * subpixel sample; clip and draw paths may contain cubic curves, holes,
  * fractions and finite nonsingular affine transforms.
  * Unsupported resource graphs, strokes, groups, multiple operations etc.
- * fail closed. Pure private C11, no qpdf/PDFium dependency or fallback. */
+ * fail closed. Pure private C11, no qpdf dependency or fallback. */
 quantapdf_status quantapdf_ir_raster_clip_path_v2(
     const quantapdf_ir *ir, size_t page_index,
     const quantapdf_ir_raster_v1_limits *limits,

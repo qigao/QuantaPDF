@@ -26,7 +26,7 @@ quantapdf_status quantapdf_ir_clip_dag_collect_v3(
  * consisting only of Clip Paths and intersections. The root must contain a
  * nested intersection, with 3..9 total nodes, <=4 unique leaves, depth <=4.
  * Every registered node must be reachable. Intersections are evaluated as
- * an AND at each shared raster subpixel; no mask averaging or PDFium fallback.
+ * an AND at each shared raster subpixel; no mask averaging or renderer fallback.
  * The IR is borrowed, result RGBA8 detached, error publication atomic. */
 quantapdf_status quantapdf_ir_raster_clip_dag_v3(
     const quantapdf_ir *ir, size_t page_index,

@@ -18,7 +18,7 @@ extern "C" {
  * source-pixel and destination-draw work are preflighted IN AGGREGATE.
  * If the second layer fails, neither partial result is published.
  *
- * No PDFium/qpdf/Graph, no public ABI, no implicit renderer fallback. */
+ * No qpdf/Graph, no public ABI, no implicit renderer fallback. */
 quantapdf_status quantapdf_ir_raster_two_clipped_raw_images_v2(
     const quantapdf_ir *ir,size_t page_index,
     const quantapdf_ir_raster_image_v1_limits *image_limits,

@@ -8,7 +8,7 @@
 
 /* Product-side private RGB layout adapter. Both the incoming RGBA buffer
  * and returned RGB buffer are detached; the converter never retains a
- * source pointer or calls QPDF/PDFium or the legacy renderer. */
+ * source pointer or calls QPDF. */
 quantapdf_status quantapdf_native_rgba_to_backend_rgb_v1(
     const quantapdf_ir_raster_image *rgba,
     size_t max_pixels,

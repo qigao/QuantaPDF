@@ -1,6 +1,5 @@
-# Native-only conformance: no PDFium link, headers, runtime or oracle.
-# The full public renderer has a strict Source V10 subset; unsupported
-# operations are tested as errors, not redirected to another backend.
+# Native conformance checks the public renderer and the underlying C11
+# primitives. Unsupported operations are tested as errors.
 function(quantapdf_native_test target source)
   add_executable(${target} "${PROJECT_SOURCE_DIR}/tests/${source}" ${ARGN})
   target_include_directories(${target} PRIVATE
@@ -16,7 +15,7 @@ function(quantapdf_native_test target source)
   endif()
   add_test(NAME ${target} COMMAND ${target})
   set_tests_properties(${target} PROPERTIES TIMEOUT 40
-    LABELS "conformance;native;no-pdfium")
+    LABELS "conformance;native")
 endfunction()
 
 set(quantapdf_scene_sources
@@ -60,9 +59,17 @@ quantapdf_native_test(quantapdf_native_raw_images
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster_image_v1.c"
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c")
 
+quantapdf_native_test(quantapdf_native_backend_foundation
+  test_backend_foundation.c "${PROJECT_SOURCE_DIR}/tests/backend_dispatch_test.c")
+target_link_libraries(quantapdf_native_backend_foundation PRIVATE
+  quantapdf_backend QuantaPDF::QuantaPDF)
+target_compile_definitions(quantapdf_native_backend_foundation PRIVATE
+  QUANTAPDF_TESTING=1
+  ONE_PAGE_PDF="${PROJECT_SOURCE_DIR}/tests/fixtures/one-page.pdf"
+  POSTER_BASIC_PDF="${PROJECT_SOURCE_DIR}/tests/fixtures/poster-basic.pdf")
+
 # Public C11 render_page must use native pixels from a real, qpdf-authored
 # PDF; the test owns its exact RGB goldens and checks unsupported input.
-# It NEVER imports PDFium and never compares two rendering engines.
 add_executable(quantapdf_native_public_render
   test_public_native_render.cpp test_native_form_xobjects.cpp test_native_affine_text.cpp
   test_native_inline_images.cpp test_native_font_mapping.cpp test_native_content_edit.cpp)
@@ -94,7 +101,7 @@ foreach(kind IN ITEMS fill clip)
   add_test(NAME quantapdf.native_fractional_${kind}
     COMMAND quantapdf_native_public_render --fractional-${kind})
   set_tests_properties(quantapdf.native_fractional_${kind} PROPERTIES
-    TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;fractional-path")
+    TIMEOUT 45 LABELS "conformance;native;public-api;fractional-path")
 endforeach()
 add_test(NAME quantapdf.native_text_paths
   COMMAND quantapdf_native_public_render --text-paths)
@@ -102,7 +109,7 @@ foreach(primitive IN ITEMS cubic v y continued)
   add_test(NAME quantapdf.native_text_paths_${primitive}
     COMMAND quantapdf_native_public_render --text-paths-${primitive})
   set_tests_properties(quantapdf.native_text_paths_${primitive} PROPERTIES
-    TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;text-path")
+    TIMEOUT 45 LABELS "conformance;native;public-api;text-path")
 endforeach()
 add_test(NAME quantapdf.native_text_path_empty
   COMMAND quantapdf_native_public_render --text-path-empty)
@@ -110,7 +117,7 @@ add_test(NAME quantapdf.native_text_path_state
   COMMAND quantapdf_native_public_render --text-path-state)
 set_tests_properties(quantapdf.native_text_paths quantapdf.native_text_path_empty
   quantapdf.native_text_path_state PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;text-path")
+  TIMEOUT 45 LABELS "conformance;native;public-api;text-path")
 
 add_test(NAME quantapdf.native_empty_subpaths
   COMMAND quantapdf_native_public_render --empty-subpaths)
@@ -223,7 +230,7 @@ endif()
 add_test(NAME quantapdf.native_public_render
   COMMAND quantapdf_native_public_render)
 set_tests_properties(quantapdf.native_public_render PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api")
+  TIMEOUT 45 LABELS "conformance;native;public-api")
 
 # Split the existing original Text, two-paint M2a and selected UserUnit
 # public corpus into independent CTest invocations of the SAME executable.
@@ -249,12 +256,12 @@ if(WIN32)
   add_test(NAME quantapdf.native_installed_cjk
     COMMAND quantapdf_native_public_render --installed-cjk)
   set_tests_properties(quantapdf.native_installed_cjk PROPERTIES
-    TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;text")
+    TIMEOUT 45 LABELS "conformance;native;public-api;text")
 endif()
 add_test(NAME quantapdf.native_large_page
   COMMAND quantapdf_native_public_render --large-page)
 set_tests_properties(quantapdf.native_large_page PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;text;geometry")
+  TIMEOUT 45 LABELS "conformance;native;public-api;text;geometry")
 add_test(NAME quantapdf.native_winansi_ttf
   COMMAND quantapdf_native_public_render --winansi-ttf)
 add_test(NAME quantapdf.native_symbol_ttf
@@ -265,7 +272,7 @@ set_tests_properties(quantapdf.native_affine_text quantapdf.native_text_modes
   quantapdf.native_cjk quantapdf.native_winansi_ttf quantapdf.native_symbol_ttf
   quantapdf.native_glyph_names quantapdf.native_usecmap quantapdf.native_gb1
   quantapdf.native_cjk_collections PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;text")
+  TIMEOUT 45 LABELS "conformance;native;public-api;text")
 add_test(NAME quantapdf.native_public_m2a
   COMMAND quantapdf_native_public_render --public-m2a)
 add_test(NAME quantapdf.native_public_userunit7
@@ -274,7 +281,7 @@ set_tests_properties(
   quantapdf.native_public_ttf
   quantapdf.native_public_m2a
   quantapdf.native_public_userunit7 PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api")
+  TIMEOUT 45 LABELS "conformance;native;public-api")
 
 # Independent M2b.1 original late-invalid PDF public Bitmap gate.
 # Reuse this same existing native executable and real PDF/Context/Bitmap;
@@ -282,7 +289,7 @@ set_tests_properties(
 add_test(NAME quantapdf.native_m2b1_public_negatives
   COMMAND quantapdf_native_public_render --m2b1-negatives)
 set_tests_properties(quantapdf.native_m2b1_public_negatives PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;m2b1")
+  TIMEOUT 45 LABELS "conformance;native;public-api;m2b1")
 
 # Original FlateDecode XObject + embedded-TTF/Fill parity is its OWN
 # independent full-image 72/96/144-DPI conformance gate. Reuse the
@@ -291,7 +298,7 @@ set_tests_properties(quantapdf.native_m2b1_public_negatives PROPERTIES
 add_test(NAME quantapdf.native_m2b1_flate
   COMMAND quantapdf_native_public_render --m2b1-flate)
 set_tests_properties(quantapdf.native_m2b1_flate PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;m2b1")
+  TIMEOUT 45 LABELS "conformance;native;public-api;m2b1")
 
 # Independent M2b.1 original RAW three-paint pixel references. The
 # merged M1/M2a whole-corpus public CTest remains on its SAME 45-second
@@ -302,7 +309,7 @@ set_tests_properties(quantapdf.native_m2b1_flate PROPERTIES
 add_test(NAME quantapdf.native_m2b1_raw
   COMMAND quantapdf_native_public_render --m2b1-raw)
 set_tests_properties(quantapdf.native_m2b1_raw PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;m2b1")
+  TIMEOUT 45 LABELS "conformance;native;public-api;m2b1")
 
 
 # M2b.2d PUBLIC original-source W/W* root Text/Fill/Image in both orders.
@@ -312,10 +319,10 @@ set_tests_properties(quantapdf.native_m2b1_raw PROPERTIES
 add_test(NAME quantapdf.native_m2b2c_aligned
   COMMAND quantapdf_native_public_render --m2b2c-aligned)
 set_tests_properties(quantapdf.native_m2b2c_aligned PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;m2b2c")
+  TIMEOUT 45 LABELS "conformance;native;public-api;m2b2c")
 
 # TEST-ONLY Context OOM hook for the real Native V10 public Bitmap handoff.
-# QPDF creates only the ORIGINAL source; no PDFium, second raster or SDK ABI.
+# QPDF creates only the ORIGINAL source.
 # The independent installed C11 consumer remains public-header-only.
 add_executable(quantapdf_native_userunit_oom test_native_userunit_oom.cpp)
 target_compile_features(quantapdf_native_userunit_oom PRIVATE cxx_std_20)
@@ -334,12 +341,12 @@ endif()
 add_test(NAME quantapdf.native_userunit_oom
   COMMAND quantapdf_native_userunit_oom)
 set_tests_properties(quantapdf.native_userunit_oom PROPERTIES
-  TIMEOUT 30 LABELS "conformance;native;no-pdfium;oom;private-test-hook")
+  TIMEOUT 30 LABELS "conformance;native;oom;private-test-hook")
 
 
 # Exact production C++ Source parser, independently compiled ONLY in
 # this in-tree fault test. Its guarded stage probes are elided from
-# the normal library and installed SDK. No PDFium or fallback.
+# the normal library and installed SDK.
 # Keep this the SAME in-tree Source/OOM target, not an installed
 # SDK/consumer project. Private C11 device/raster symbols are not
 # public DLL exports, so exercise the real production implementation
@@ -380,13 +387,13 @@ add_test(NAME quantapdf.native_source_stage_oom
   "${PROJECT_SOURCE_DIR}/tests/external_source_corpus/documents/yworks.clippath-cliprule-v1.pdf"
   "${PROJECT_SOURCE_DIR}/tests/external_source_corpus/documents/texample.intersecting-rings-v1.pdf")
 set_tests_properties(quantapdf.native_source_stage_oom PROPERTIES
-  TIMEOUT 40 LABELS "conformance;native;no-pdfium;source-staging;oom")
+  TIMEOUT 40 LABELS "conformance;native;source-staging;oom")
 
 foreach(kind IN ITEMS fill clip)
   add_test(NAME quantapdf.native_fractional_${kind}_oom
     COMMAND quantapdf_native_source_stage_oom --fractional-${kind})
   set_tests_properties(quantapdf.native_fractional_${kind}_oom PROPERTIES
-    TIMEOUT 40 LABELS "conformance;native;no-pdfium;source;fractional-path;oom")
+    TIMEOUT 40 LABELS "conformance;native;source;fractional-path;oom")
 endforeach()
 
 add_test(NAME quantapdf.native_text_paths_oom
@@ -395,7 +402,7 @@ add_test(NAME quantapdf.native_text_path_state_oom
   COMMAND quantapdf_native_source_stage_oom --text-path-state)
 set_tests_properties(quantapdf.native_text_paths_oom
   quantapdf.native_text_path_state_oom PROPERTIES
-  TIMEOUT 40 LABELS "conformance;native;no-pdfium;source;text-path;oom")
+  TIMEOUT 40 LABELS "conformance;native;source;text-path;oom")
 
 add_test(NAME quantapdf.native_path_state_oom
   COMMAND quantapdf_native_source_stage_oom --path-state)
@@ -513,7 +520,7 @@ set_tests_properties(quantapdf.native_content_stream_oom PROPERTIES
 add_test(NAME quantapdf.native_source_m2a_oom
   COMMAND quantapdf_native_source_stage_oom --m2a)
 set_tests_properties(quantapdf.native_source_m2a_oom PROPERTIES
-  TIMEOUT 40 LABELS "conformance;native;no-pdfium;source-staging;oom;m2a")
+  TIMEOUT 40 LABELS "conformance;native;source-staging;oom;m2a")
 
 # PDF 'n' discards the current path without adding paint or changing Clip.
 # Authored qpdf documents exercise the current Source and single C11 raster.
@@ -532,10 +539,10 @@ endif()
 add_test(NAME quantapdf.native_unpainted_n
   COMMAND quantapdf_native_unpainted_n)
 set_tests_properties(quantapdf.native_unpainted_n PROPERTIES
-  TIMEOUT 35 LABELS "conformance;native;no-pdfium;public-api;path")
+  TIMEOUT 35 LABELS "conformance;native;public-api;path")
 
 # Original PDF re signed dimensions; immutable Source m/l/l/l/h winding
-# and one pure-C11 V5 raster. No PDFium and no source provider fallback.
+# and one pure-C11 V5 raster.
 add_executable(quantapdf_native_signed_re test_native_signed_re.cpp)
 target_compile_features(quantapdf_native_signed_re PRIVATE cxx_std_20)
 target_link_libraries(quantapdf_native_signed_re PRIVATE
@@ -549,10 +556,10 @@ else()
 endif()
 add_test(NAME quantapdf.native_signed_re COMMAND quantapdf_native_signed_re)
 set_tests_properties(quantapdf.native_signed_re PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;path")
+  TIMEOUT 45 LABELS "conformance;native;public-api;path")
 
 # Strict stroking-only w/J/j source graphics state on public V10 Fill/
-# RAW Image pages: no invisible Stroke painter, PDFium or second raster.
+# RAW Image pages: no invisible Stroke painter or second raster.
 add_executable(quantapdf_native_stroke_state test_native_stroke_state.cpp)
 target_compile_features(quantapdf_native_stroke_state PRIVATE cxx_std_20)
 target_link_libraries(quantapdf_native_stroke_state PRIVATE
@@ -567,7 +574,7 @@ endif()
 add_test(NAME quantapdf.native_stroke_state
   COMMAND quantapdf_native_stroke_state)
 set_tests_properties(quantapdf.native_stroke_state PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;graphics-state")
+  TIMEOUT 45 LABELS "conformance;native;public-api;graphics-state")
 
 # Strict original PDF M/d (stroke-only) metadata on public Native V10
 # Fill/RAW Image pages; no stroke producer or fallback.
@@ -583,10 +590,10 @@ else()
 endif()
 add_test(NAME quantapdf.native_miter_dash COMMAND quantapdf_native_miter_dash)
 set_tests_properties(quantapdf.native_miter_dash PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;graphics-state")
+  TIMEOUT 45 LABELS "conformance;native;public-api;graphics-state")
 
 # Public Source V10 stroking-only DeviceGray/RGB/CMYK state.
-# One source producer, one C11 raster, no fallback or PDFium.
+# One source producer, one C11 raster, no fallback.
 add_executable(quantapdf_native_stroke_color test_native_stroke_color.cpp)
 target_compile_features(quantapdf_native_stroke_color PRIVATE cxx_std_20)
 target_link_libraries(quantapdf_native_stroke_color PRIVATE
@@ -599,7 +606,7 @@ else()
 endif()
 add_test(NAME quantapdf.native_stroke_color COMMAND quantapdf_native_stroke_color)
 set_tests_properties(quantapdf.native_stroke_color PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;graphics-state")
+  TIMEOUT 45 LABELS "conformance;native;public-api;graphics-state")
 
 # Integration of six independent Native V10 grammar changes: original
 # QPDF-authored cross-feature positive and atomic refusal, no second raster.
@@ -615,10 +622,10 @@ else()
 endif()
 add_test(NAME quantapdf.native_integrated_v10 COMMAND quantapdf_native_integrated_v10)
 set_tests_properties(quantapdf.native_integrated_v10 PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;integration")
+  TIMEOUT 45 LABELS "conformance;native;public-api;integration")
 
 # Public native Source V10 authored cubic Bezier c -> owned Composer IR
-# -> the pre-existing pure-C11 bounded cubic Fill flattener (no PDFium).
+# -> the pre-existing pure-C11 bounded cubic Fill flattener.
 add_executable(quantapdf_native_cubic_fill test_native_cubic_fill.cpp)
 target_compile_features(quantapdf_native_cubic_fill PRIVATE cxx_std_20)
 target_link_libraries(quantapdf_native_cubic_fill PRIVATE
@@ -631,10 +638,10 @@ else()
 endif()
 add_test(NAME quantapdf.native_cubic_fill COMMAND quantapdf_native_cubic_fill)
 set_tests_properties(quantapdf.native_cubic_fill PROPERTIES
-  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;cubic-fill")
+  TIMEOUT 45 LABELS "conformance;native;public-api;cubic-fill")
 
 # Stacked Source V10 native authored cubic c/v/y one-W/W* Clip
-# geometry via the SAME C11 V5 raster; no PDFium/alternate pixel path.
+# geometry via the SAME C11 V5 raster; no alternate pixel path.
 add_executable(quantapdf_native_curved_clip test_native_curved_clip.cpp)
 target_compile_features(quantapdf_native_curved_clip PRIVATE cxx_std_20)
 target_link_libraries(quantapdf_native_curved_clip PRIVATE
@@ -647,7 +654,7 @@ else()
 endif()
 add_test(NAME quantapdf.native_curved_clip COMMAND quantapdf_native_curved_clip)
 set_tests_properties(quantapdf.native_curved_clip PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;public-api;curved-clip")
+  TIMEOUT 60 LABELS "conformance;native;public-api;curved-clip")
 
 # Private C11 V5 two-owned-Clip Image/PATH conformance. Source V10
 # selects this same raster after publishing its bounded owned graph.
@@ -681,7 +688,7 @@ endif()
 add_test(NAME quantapdf.native_two_curved_source
   COMMAND quantapdf_native_two_curved_source)
 set_tests_properties(quantapdf.native_two_curved_source PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;public-api;two-clip")
+  TIMEOUT 60 LABELS "conformance;native;public-api;two-clip")
 
 # Exact Source materializer with test-only returning-NULL allocation faults.
 add_executable(quantapdf_native_two_clip_source_oom
@@ -714,7 +721,7 @@ endif()
 add_test(NAME quantapdf.native_two_clip_source_oom
   COMMAND quantapdf_native_two_clip_source_oom)
 set_tests_properties(quantapdf.native_two_clip_source_oom PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;source;two-clip;oom")
+  TIMEOUT 60 LABELS "conformance;native;source;two-clip;oom")
 
 # Explicit PATH-only Clip projection reuses the canonical bounded C11
 # sampler while preserving older device and V5 admission contracts.
@@ -742,7 +749,7 @@ endif()
 add_test(NAME quantapdf.native_clipped_path_source
   COMMAND quantapdf_native_clipped_path_source)
 set_tests_properties(quantapdf.native_clipped_path_source PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;public-api;clipped-path")
+  TIMEOUT 60 LABELS "conformance;native;public-api;clipped-path")
 
 # Exercise the actual Source owner at every PATH/GS/Clip C allocation.
 add_executable(quantapdf_native_clipped_path_source_oom
@@ -776,7 +783,7 @@ endif()
 add_test(NAME quantapdf.native_clipped_path_source_oom
   COMMAND quantapdf_native_clipped_path_source_oom)
 set_tests_properties(quantapdf.native_clipped_path_source_oom PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;source;clipped-path;oom")
+  TIMEOUT 60 LABELS "conformance;native;source;clipped-path;oom")
 
 # Original bounded LINE/CUBIC/empty Clip pairs with the same C11 sampler.
 add_executable(quantapdf_native_bounded_clip_pairs
@@ -794,7 +801,7 @@ endif()
 add_test(NAME quantapdf.native_bounded_clip_pairs
   COMMAND quantapdf_native_bounded_clip_pairs)
 set_tests_properties(quantapdf.native_bounded_clip_pairs PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;public-api;two-clip")
+  TIMEOUT 60 LABELS "conformance;native;public-api;two-clip")
 
 # Exact original Source ownership and rollback for line/empty Clip pairs.
 add_executable(quantapdf_native_bounded_clip_pairs_oom
@@ -828,7 +835,7 @@ endif()
 add_test(NAME quantapdf.native_bounded_clip_pairs_oom
   COMMAND quantapdf_native_bounded_clip_pairs_oom)
 set_tests_properties(quantapdf.native_bounded_clip_pairs_oom PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;source;two-clip;oom")
+  TIMEOUT 60 LABELS "conformance;native;source;two-clip;oom")
 
 # Two distinct frozen Clip states use the same bounded C11 compositor.
 quantapdf_native_test(quantapdf_native_clip_states_device
@@ -855,7 +862,7 @@ endif()
 add_test(NAME quantapdf.native_clip_states_source
   COMMAND quantapdf_native_clip_states_source)
 set_tests_properties(quantapdf.native_clip_states_source PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;public-api;clip-states")
+  TIMEOUT 60 LABELS "conformance;native;public-api;clip-states")
 
 # Exact Source owners, two-GS identity and allocation rollback.
 add_executable(quantapdf_native_clip_states_source_oom
@@ -889,7 +896,7 @@ endif()
 add_test(NAME quantapdf.native_clip_states_source_oom
   COMMAND quantapdf_native_clip_states_source_oom)
 set_tests_properties(quantapdf.native_clip_states_source_oom PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;source;clip-states;oom")
+  TIMEOUT 60 LABELS "conformance;native;source;clip-states;oom")
 
 # Compound Clip winding stays inside the same bounded C11 sampler.
 quantapdf_native_test(quantapdf_native_compound_clip_device
@@ -916,7 +923,7 @@ endif()
 add_test(NAME quantapdf.native_compound_clip_source
   COMMAND quantapdf_native_compound_clip_source)
 set_tests_properties(quantapdf.native_compound_clip_source PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;public-api;compound-clip")
+  TIMEOUT 60 LABELS "conformance;native;public-api;compound-clip")
 
 # Exact compound Clip owners and complete allocation rollback.
 add_executable(quantapdf_native_compound_clip_source_oom
@@ -950,7 +957,7 @@ endif()
 add_test(NAME quantapdf.native_compound_clip_source_oom
   COMMAND quantapdf_native_compound_clip_source_oom)
 set_tests_properties(quantapdf.native_compound_clip_source_oom PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;source;compound-clip;oom")
+  TIMEOUT 60 LABELS "conformance;native;source;compound-clip;oom")
 
 quantapdf_native_test(quantapdf_native_unclipped_prefix_device
   native/test_native_unclipped_prefix_device.c
@@ -976,7 +983,7 @@ endif()
 add_test(NAME quantapdf.native_unclipped_prefix_source
   COMMAND quantapdf_native_unclipped_prefix_source)
 set_tests_properties(quantapdf.native_unclipped_prefix_source PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;public-api;unclipped-prefix")
+  TIMEOUT 60 LABELS "conformance;native;public-api;unclipped-prefix")
 
 # Exact prefix ownership, frozen memberships and allocation rollback.
 add_executable(quantapdf_native_unclipped_prefix_source_oom
@@ -1010,7 +1017,7 @@ endif()
 add_test(NAME quantapdf.native_unclipped_prefix_source_oom
   COMMAND quantapdf_native_unclipped_prefix_source_oom)
 set_tests_properties(quantapdf.native_unclipped_prefix_source_oom PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;source;unclipped-prefix;oom")
+  TIMEOUT 60 LABELS "conformance;native;source;unclipped-prefix;oom")
 
 quantapdf_native_test(quantapdf_native_sibling_clip_device
   native/test_native_sibling_clip_device.c
@@ -1036,7 +1043,7 @@ endif()
 add_test(NAME quantapdf.native_sibling_clip_source
   COMMAND quantapdf_native_sibling_clip_source)
 set_tests_properties(quantapdf.native_sibling_clip_source PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;public-api;sibling-clip")
+  TIMEOUT 60 LABELS "conformance;native;public-api;sibling-clip")
 
 # Production Source owner failure injection and detached sibling identities.
 add_executable(quantapdf_native_sibling_clip_source_oom
@@ -1070,7 +1077,7 @@ endif()
 add_test(NAME quantapdf.native_sibling_clip_source_oom
   COMMAND quantapdf_native_sibling_clip_source_oom)
 set_tests_properties(quantapdf.native_sibling_clip_source_oom PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native;no-pdfium;source;sibling-clip;oom")
+  TIMEOUT 60 LABELS "conformance;native;source;sibling-clip;oom")
 
 # One original multi-page PDF: sibling/empty/disjoint/blank Clip state never
 # leaks across sequential page loads, refusals, or split /Contents streams.
@@ -1091,7 +1098,7 @@ add_test(NAME quantapdf.native_clip_page_isolation_source
   COMMAND quantapdf_native_clip_page_isolation_source)
 set_tests_properties(quantapdf.native_clip_page_isolation_source PROPERTIES
   TIMEOUT 60
-  LABELS "conformance;native;no-pdfium;public-api;clip-page-isolation")
+  LABELS "conformance;native;public-api;clip-page-isolation")
 
 # One 12-page original PDF: nearest inherited/local /Resources resolution,
 # shared indirect XObjects and exact fail-closed missing/invalid references.
@@ -1112,7 +1119,7 @@ add_test(NAME quantapdf.native_source_resource_ancestry
   COMMAND quantapdf_native_source_resource_ancestry)
 set_tests_properties(quantapdf.native_source_resource_ancestry PROPERTIES
   TIMEOUT 60
-  LABELS "conformance;native;no-pdfium;public-api;resources;page-tree")
+  LABELS "conformance;native;public-api;resources;page-tree")
 
 # One 20-page original: inherited/local quarter-boxes, negative origins,
 # fractional CropBoxes, strict malformed geometry and surviving bitmaps.
@@ -1133,7 +1140,7 @@ add_test(NAME quantapdf.native_page_geometry_ancestry
   COMMAND quantapdf_native_page_geometry_ancestry)
 set_tests_properties(quantapdf.native_page_geometry_ancestry PROPERTIES
   TIMEOUT 60
-  LABELS "conformance;native;no-pdfium;public-api;page-tree;geometry")
+  LABELS "conformance;native;public-api;page-tree;geometry")
 
 # Validate complete original Source V10 PageTree traversal, not a
 # PDF-writer-corrected graph. Public facade must also fail closed.
@@ -1158,10 +1165,10 @@ add_test(NAME quantapdf.native_source_pagetree_contract
   COMMAND quantapdf_native_source_pagetree_contract)
 set_tests_properties(quantapdf.native_source_pagetree_contract PROPERTIES
   TIMEOUT 60
-  LABELS "conformance;native;no-pdfium;source;public-api;page-tree")
+  LABELS "conformance;native;source;public-api;page-tree")
 
 # Deterministic generated original-PDF corpus, distinct from the external
-# provenance/licensing corpus and the historical PDFium source oracles.
+# provenance/licensing corpus and historical reference measurements.
 # A Python integrity gate SHA-256 qualifies bytes before ANY native render.
 # Separate C++ public-ABI execution and strict receipt reconciliation
 # prove cross-document isolation in three seeded orders at three DPIs.
@@ -1183,7 +1190,7 @@ add_test(NAME quantapdf.native_v10_corpus_integrity
     --report "${_native_v10_corpus_receipt}")
 set_tests_properties(quantapdf.native_v10_corpus_integrity PROPERTIES
   TIMEOUT 20
-  LABELS "conformance;native;no-pdfium;source;corpus;sha256"
+  LABELS "conformance;native;source;corpus;sha256"
   FIXTURES_SETUP native_v10_corpus_prepared)
 
 add_executable(quantapdf_native_v10_corpus_replay
@@ -1204,7 +1211,7 @@ add_test(NAME quantapdf.native_v10_corpus_replay
     "${_native_v10_corpus_assets}" "${_native_v10_corpus_receipt}")
 set_tests_properties(quantapdf.native_v10_corpus_replay PROPERTIES
   TIMEOUT 60
-  LABELS "conformance;native;no-pdfium;public-api;corpus;replay"
+  LABELS "conformance;native;public-api;corpus;replay"
   FIXTURES_REQUIRED native_v10_corpus_prepared
   FIXTURES_SETUP native_v10_corpus_replayed)
 
@@ -1216,11 +1223,11 @@ add_test(NAME quantapdf.native_v10_corpus_reconcile
     --report "${_native_v10_corpus_receipt}")
 set_tests_properties(quantapdf.native_v10_corpus_reconcile PROPERTIES
   TIMEOUT 20
-  LABELS "conformance;native;no-pdfium;source;corpus;reconcile"
+  LABELS "conformance;native;source;corpus;reconcile"
   FIXTURES_REQUIRED native_v10_corpus_replayed)
 
 # External original-PDF Native V10 conformance is strictly separate from
-# both the historical PDFium oracles and the generated 12-document corpus.
+# both historical reference measurements and the generated 12-document corpus.
 # First verify ALL seven already provenance-reviewed originals and SHA-256
 # through the existing external admission verifier (native pass count=0).
 # Only then may the public C11 renderer qualify the three explicit V10
@@ -1244,7 +1251,7 @@ add_test(NAME quantapdf.native_v10_external_integrity
     --report "${_native_ext_v10_integrity}")
 set_tests_properties(quantapdf.native_v10_external_integrity PROPERTIES
   TIMEOUT 30
-  LABELS "conformance;native;no-pdfium;external;sha256;provenance"
+  LABELS "conformance;native;external;sha256;provenance"
   FIXTURES_SETUP native_v10_external_verified)
 
 add_executable(quantapdf_native_v10_external_replay
@@ -1265,7 +1272,7 @@ add_test(NAME quantapdf.native_v10_external_replay
     "${_native_ext_v10_assets}" "${_native_ext_v10_receipt}")
 set_tests_properties(quantapdf.native_v10_external_replay PROPERTIES
   TIMEOUT 40
-  LABELS "conformance;native;no-pdfium;external;public-api;replay"
+  LABELS "conformance;native;external;public-api;replay"
   FIXTURES_REQUIRED native_v10_external_verified
   FIXTURES_SETUP native_v10_external_replayed)
 
@@ -1277,7 +1284,7 @@ add_test(NAME quantapdf.native_v10_external_reconcile
     --receipt "${_native_ext_v10_receipt}")
 set_tests_properties(quantapdf.native_v10_external_reconcile PROPERTIES
   TIMEOUT 30
-  LABELS "conformance;native;no-pdfium;external;reconcile"
+  LABELS "conformance;native;external;reconcile"
   FIXTURES_REQUIRED native_v10_external_replayed)
 
 # Additional independently sourced complex original PDF outcomes:
@@ -1308,7 +1315,7 @@ add_test(NAME quantapdf.native_v10_external_remaining
     "${_native_ext_v10_assets}" "${_native_ext_v10_remaining_receipt}")
 set_tests_properties(quantapdf.native_v10_external_remaining PROPERTIES
   TIMEOUT 60
-  LABELS "conformance;native;no-pdfium;external;public-api;wstar;rgb;refusal"
+  LABELS "conformance;native;external;public-api;wstar;rgb;refusal"
   FIXTURES_REQUIRED native_v10_external_verified
   FIXTURES_SETUP native_v10_external_remaining_replayed)
 
@@ -1322,13 +1329,11 @@ add_test(NAME quantapdf.native_v10_external_remaining_reconcile
 set_tests_properties(
   quantapdf.native_v10_external_remaining_reconcile PROPERTIES
   TIMEOUT 30
-  LABELS "conformance;native;no-pdfium;external;rgb;status;reconcile"
+  LABELS "conformance;native;external;rgb;status;reconcile"
   FIXTURES_REQUIRED native_v10_external_remaining_replayed)
 
-# The reviewed ORIGINAL PDFium/Cairo 923-byte black PATH is the first
-# external opaque gs and isolated DeviceRGB Page Group native-positive.
-# This target links the existing public C11 API and QPDF TEST-ONLY input
-# author; no PDFium reference pixels, second raster or SDK ABI expansion.
+# The original 923-byte black path exercises opaque graphics state and
+# an isolated DeviceRGB page group. QPDF authors the control documents.
 add_executable(quantapdf_native_v10_opaque_gs
   test_native_v10_opaque_gs.cpp
   "${PROJECT_SOURCE_DIR}/src/backend/qpdf_page_ir.cpp"
@@ -1352,7 +1357,7 @@ add_test(NAME quantapdf.native_v10_opaque_gs
     "${_native_ext_v10_assets}")
 set_tests_properties(quantapdf.native_v10_opaque_gs PROPERTIES
   TIMEOUT 75
-  LABELS "conformance;native;no-pdfium;public-api;external;opaque;gs;group"
+  LABELS "conformance;native;public-api;external;opaque;gs;group"
   FIXTURES_REQUIRED native_v10_external_verified)
 
 # Existing pure C11 raster: prove exact full-device rectangle topology
@@ -1385,7 +1390,7 @@ add_test(NAME quantapdf.native_v10_external_clip_stroke
     "${_native_ext_v10_assets}")
 set_tests_properties(quantapdf.native_v10_external_clip_stroke PROPERTIES
   TIMEOUT 70
-  LABELS "conformance;native;no-pdfium;external;public-api;clipped-stroke"
+  LABELS "conformance;native;external;public-api;clipped-stroke"
   FIXTURES_REQUIRED native_v10_external_verified)
 
 # One W/W* Clip leaf with two original closed contours under the same
@@ -1409,12 +1414,12 @@ add_test(NAME quantapdf.native_v10_wstar_compound
   COMMAND quantapdf_native_v10_wstar_compound)
 set_tests_properties(quantapdf.native_v10_wstar_compound PROPERTIES
   TIMEOUT 70
-  LABELS "conformance;native;no-pdfium;public-api;wstar;two-contour;strict")
+  LABELS "conformance;native;public-api;wstar;two-contour;strict")
 
 # One fully admitted clipped C11 Fill on a 600x600 page: prove the
 # actual draw/Clip edge bounding intersection pays every visited
 # 4x4 sample and rejects at one below the SAME original work budget.
-# No PDFium, qpdf output, raster fallback or second sampler.
+# No qpdf output, raster fallback or second sampler.
 quantapdf_native_test(quantapdf_native_clipped_region_budget
   native/test_native_clipped_region_budget.c
   ${quantapdf_scene_sources}
@@ -1461,7 +1466,7 @@ quantapdf_native_test(quantapdf_native_three_gs_branch_stroke_work
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 
 # Private production-C11 two curved-Clip subpixel acceptance (#528).
-# Compile the SAME shipped C11 sampler, no alternate painter/QPDF/PDFium.
+# Compile the SAME shipped C11 sampler, no alternate painter or QPDF.
 add_executable(quantapdf_native_two_curved_clip_c11
   test_native_two_curved_clip_c11.c
   ${quantapdf_scene_sources}
@@ -1482,10 +1487,10 @@ endif()
 add_test(NAME quantapdf.native_two_curved_clip_c11
   COMMAND quantapdf_native_two_curved_clip_c11)
 set_tests_properties(quantapdf.native_two_curved_clip_c11 PROPERTIES
-  TIMEOUT 30 LABELS "conformance;native;no-pdfium;c11;curved-clip;ownership")
+  TIMEOUT 30 LABELS "conformance;native;c11;curved-clip;ownership")
 
 # Existing annotation mutation executable, now in native runtime acceptance.
-# Per-session fault hooks are private; no PDFium or installer/consumer project.
+# Per-session fault hooks are private; no installer/consumer project.
 add_executable(quantapdf_test_pdf_annotation_mutation
   "${PROJECT_SOURCE_DIR}/tests/test_pdf_annotation_mutation.c"
   "${PROJECT_SOURCE_DIR}/tests/pdf_edit_fault_hook.c")
@@ -1514,4 +1519,4 @@ endif()
 add_test(NAME quantapdf.pdf_annotation_transaction
   COMMAND quantapdf_test_pdf_annotation_mutation transaction)
 set_tests_properties(quantapdf.pdf_annotation_transaction PROPERTIES
-  TIMEOUT 60 LABELS "native;no-pdfium;transactions;oom")
+  TIMEOUT 60 LABELS "native;transactions;oom")

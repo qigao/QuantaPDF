@@ -1,5 +1,6 @@
+# Legacy SDK and IR registrations. The root build uses tests/native.
 # Private M1 device grid: checked source-rational ceil and explicit FIT map.
-# These two executables have no QuantaPDF/PDFium/qpdf linkage.
+# These two executables have no QuantaPDF/qpdf linkage.
 add_executable(quantapdf_test_native_device_plan
   test_native_device_plan.c ../src/render/native_device_plan.c)
 add_executable(quantapdf_test_native_device_raster
@@ -25,9 +26,7 @@ add_test(NAME quantapdf.native_device_raster COMMAND quantapdf_test_native_devic
 set_tests_properties(quantapdf.native_device_plan quantapdf.native_device_raster
   PROPERTIES TIMEOUT 30 LABELS "conformance;native-raster;device-map")
 
-# First test-only Native RAW Image drawing profile. The production public
-# raster still uses PDFium, but this C11 executable has NO qpdf/PDFium link,
-# no source reader and no platform bitmap backend dependency.
+# Standalone C11 test for raw image drawing.
 add_executable(quantapdf_test_ir_raster_image_v1
   test_ir_raster_image_v1.c
   ../src/render/ir_raster_image_v1.c
@@ -50,7 +49,7 @@ set_tests_properties(quantapdf.native_ir_raw_images_v1 PROPERTIES
   TIMEOUT 20 LABELS "conformance;native-raster;raw-image;backend-free")
 
 # An owned RAW Image with a single W/W* Clip PATH leaf, using the exact
-# existing Path V1 per-sample winding mask. Pure C11, no qpdf/PDFium link.
+# existing Path V1 per-sample winding mask. Pure C11, no qpdf link.
 add_executable(quantapdf_test_ir_raster_image_clip_v1
   test_ir_raster_image_clip_v1.c
   ../src/render/ir_raster_image_clip_v1.c
@@ -76,7 +75,7 @@ set_tests_properties(quantapdf.native_ir_raw_image_clip_v1 PROPERTIES
   TIMEOUT 20 LABELS "conformance;native-raster;raw-image;clip;backend-free")
 
 # V2: two source-ordered RAW Image paints under the SAME frozen W/W*
-# Clip root. Pure C11 target without qpdf/PDFium dependency.
+# Clip root. Pure C11 target without qpdf dependency.
 add_executable(quantapdf_test_ir_raster_image_clip_v2
   test_ir_raster_image_clip_v2.c
   ../src/render/ir_raster_image_clip_v2.c
@@ -104,7 +103,7 @@ set_tests_properties(quantapdf.native_ir_raw_image_clip_v2 PROPERTIES
 
 # Opt-in V3: first source Image is W/W* clipped, second is painted
 # after a real Q-restored graphics state without that Clip. The shared V2
-# implementation is compiled here as pure C11, with no PDFium/qpdf link.
+# implementation is compiled here as pure C11, with no qpdf link.
 add_executable(quantapdf_test_ir_raster_image_clip_v3
   test_ir_raster_image_clip_v3.c
   ../src/render/ir_raster_image_clip_v2.c
@@ -131,7 +130,7 @@ set_tests_properties(quantapdf.native_ir_raw_image_clip_v3 PROPERTIES
   TIMEOUT 20 LABELS "conformance;native-raster;raw-image;clip;restore;backend-free")
 
 # V4: one W/W* clipped source Image followed by a Q-restored opaque PATH.
-# Pure C11 standalone target with no qpdf/PDFium library dependencies.
+# Pure C11 standalone target with no qpdf library dependencies.
 add_executable(quantapdf_test_ir_raster_image_clip_path_v4
   test_ir_raster_image_clip_path_v4.c
   ../src/render/ir_raster_image_clip_path_v4.c
@@ -159,7 +158,7 @@ set_tests_properties(quantapdf.native_ir_raw_image_clip_path_v4 PROPERTIES
 
 # V5: reuse the existing C11 raster layers under one frozen per-operation
 # W/W* Clip membership; Q-restored operations have GS/Clip 0. The entire
-# executable is provider-neutral and links no qpdf/PDFium runtime.
+# executable is provider-neutral and links no qpdf runtime.
 add_executable(quantapdf_test_ir_raster_scoped_mixed_v5
   test_ir_raster_scoped_mixed_v5.c
   # EXACT same qualified raster objects used by the shipped target.
@@ -185,7 +184,7 @@ set_tests_properties(quantapdf.native_ir_scoped_mixed_v5 PROPERTIES
   TIMEOUT 25 LABELS "conformance;native-raster;mixed-paint;clip;backend-free")
 
 # Backend-independent mixed Path/RAW Image rendering in source order.
-# Keep this target strictly C11; no qpdf/PDFium library is linked.
+# Keep this target strictly C11; no qpdf library is linked.
 add_executable(quantapdf_test_ir_raster_mixed_v1
   test_ir_raster_mixed_v1.c
   ../src/render/ir_raster_mixed_v1.c
@@ -212,7 +211,7 @@ set_tests_properties(quantapdf.native_ir_mixed_path_image_v1 PROPERTIES
 
 # Independent C11 three-layer source-order contract: exactly one PATH,
 # two uniquely referenced normalized RAW IMAGE resources, cumulative pixel
-# budgets and whole-output refusal. Keep PDFium/qpdf absent from this target.
+# budgets and whole-output refusal. Keep qpdf absent from this target.
 add_executable(quantapdf_test_ir_raster_mixed_v2
   test_ir_raster_mixed_v2.c
   ../src/render/ir_raster_mixed_v1.c
@@ -265,54 +264,8 @@ set_tests_properties(quantapdf.native_ir_mixed_two_paths_two_images_v3
   PROPERTIES TIMEOUT 30
   LABELS "conformance;native-raster;mixed-paint;backend-free")
 
-# Actual original literal PDF -> selected Graph -> detached IR + owned plan.
-# PDFium is linked only here as an independent full-RGB FIT reference.
-add_executable(quantapdf_test_native_device_source
-  test_native_device_source.cpp
-  ../src/graph/graph_page_geometry.c
-  ../src/document/page_native_ir.c ../src/document/page_composer_ir.c
-  ../src/document/page_content_ir.c ../src/document/document_graph.c
-  ../src/ir/pdf_path_lowering.c ../src/ir/pdf_graphics_state.c
-  ../src/ir/pdf_content_ir.c ../src/ir/ir.c
-  ../src/resource/resource_registry.c
-  ../src/core/context_lifetime.c ../src/core/output_lifetime.c
-  ../src/snapshot/snapshot_owner.c ../src/render/native_device_plan.c
-  ../src/render/ir_scoped_operations_v1.c ../src/render/ir_stroke_polyline_v1.c ../src/render/ir_clip_dag_v3.c
-  ../src/render/ir_raster_v1.c ../src/render/ir_raster.c)
-target_include_directories(quantapdf_test_native_device_source PRIVATE
-  "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(quantapdf_test_native_device_source PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
-target_compile_features(quantapdf_test_native_device_source PRIVATE c_std_11 cxx_std_20)
-target_compile_definitions(quantapdf_test_native_device_source PRIVATE
-  NATIVE_DEVICE_SOURCE_PDF="${CMAKE_CURRENT_BINARY_DIR}/native-device-source.pdf")
-if(MSVC)
-  target_compile_options(quantapdf_test_native_device_source PRIVATE /utf-8)
-endif()
-add_test(NAME quantapdf.native_device_source COMMAND quantapdf_test_native_device_source)
-set_tests_properties(quantapdf.native_device_source PROPERTIES
-  TIMEOUT 90 LABELS "conformance;source-pdf;native-raster;device-map")
-find_package(Python3 COMPONENTS Interpreter QUIET)
-if(Python3_Interpreter_FOUND)
-  add_test(NAME quantapdf.native_device_original_guard
-    COMMAND "${Python3_EXECUTABLE}"
-      "${PROJECT_SOURCE_DIR}/tools/qualification/native_device_original.py" --self-test)
-  set_tests_properties(quantapdf.native_device_original_guard PROPERTIES
-    TIMEOUT 20 LABELS "conformance;source-pdf;device-map;hash-guard")
-endif()
-if(WIN32)
-  set_property(TEST quantapdf.native_device_source PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_device_source PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_device_source PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
 # Strict provider-free C11 RGB backend layout qualification. Reuses the
-# EXACT converter OBJECT compiled into the product; no qpdf/PDFium link.
+# EXACT converter OBJECT compiled into the product; no qpdf link.
 add_executable(quantapdf_test_native_backend_rgb_v1
   test_native_backend_rgb_v1.c
   $<TARGET_OBJECTS:quantapdf_native_rgb_objects>)
@@ -331,7 +284,7 @@ set_tests_properties(quantapdf.native_backend_rgb_v1 PROPERTIES
   TIMEOUT 20 LABELS "conformance;native-raster;rgb;backend-free")
 
 # Selected Graph /Resources/ExtGState admission, partial opacity deltas,
-# q/Q, Clip, blend and source-vs-export PDFium pixel conformance.
+# q/Q, Clip, blend and source-vs-export native pixel conformance.
 add_executable(quantapdf_test_pdf_extgstate test_pdf_extgstate.cpp
   ../src/graph/graph_extgstate.c ../src/graph/graph_page_geometry.c
   ../src/document/page_composer_ir.c ../src/document/page_content_ir.c
@@ -344,7 +297,7 @@ add_executable(quantapdf_test_pdf_extgstate test_pdf_extgstate.cpp
 target_include_directories(quantapdf_test_pdf_extgstate PRIVATE
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_pdf_extgstate PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
+  QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf)
 target_compile_features(quantapdf_test_pdf_extgstate PRIVATE c_std_11 cxx_std_20)
 target_compile_definitions(quantapdf_test_pdf_extgstate PRIVATE
   EXTGSTATE_SOURCE_PDF="${CMAKE_CURRENT_BINARY_DIR}/extgstate-source.pdf"
@@ -370,7 +323,7 @@ endif()
 add_test(NAME quantapdf.pdf_clip_lowering COMMAND quantapdf_test_pdf_clip_lowering)
 set_tests_properties(quantapdf.pdf_clip_lowering PROPERTIES TIMEOUT 30)
 
-# Real QPDF source vs Composer re-export PDFium raster comparison.
+# Real QPDF source vs Composer re-export native raster comparison.
 add_executable(quantapdf_test_pdf_clip_pixels test_pdf_clip_pixels.cpp
   ../src/graph/graph_page_geometry.c
   ../src/document/page_composer_ir.c ../src/document/page_content_ir.c
@@ -383,7 +336,7 @@ add_executable(quantapdf_test_pdf_clip_pixels test_pdf_clip_pixels.cpp
 target_include_directories(quantapdf_test_pdf_clip_pixels PRIVATE
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_pdf_clip_pixels PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
+  QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf)
 target_compile_features(quantapdf_test_pdf_clip_pixels PRIVATE c_std_11 cxx_std_20)
 target_compile_definitions(quantapdf_test_pdf_clip_pixels PRIVATE
   CLIP_SOURCE_PDF="${CMAKE_CURRENT_BINARY_DIR}/clip-original.pdf"
@@ -407,7 +360,7 @@ add_executable(quantapdf_test_pdf_page_display test_pdf_page_display.cpp
 target_include_directories(quantapdf_test_pdf_page_display PRIVATE
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_pdf_page_display PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
+  QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf)
 target_compile_features(quantapdf_test_pdf_page_display PRIVATE c_std_11 cxx_std_20)
 target_compile_definitions(quantapdf_test_pdf_page_display PRIVATE
   DISPLAY_SOURCE_PDF="${CMAKE_CURRENT_BINARY_DIR}/display-source.pdf"
@@ -431,7 +384,7 @@ add_executable(quantapdf_test_graph_page_geometry test_graph_page_geometry.cpp
 target_include_directories(quantapdf_test_graph_page_geometry PRIVATE
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_graph_page_geometry PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
+  QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf)
 target_compile_features(quantapdf_test_graph_page_geometry PRIVATE c_std_11 cxx_std_20)
 target_compile_definitions(quantapdf_test_graph_page_geometry PRIVATE
   GEOMETRY_SOURCE_PDF="${CMAKE_CURRENT_BINARY_DIR}/geometry-original.pdf"
@@ -442,7 +395,7 @@ endif()
 add_test(NAME quantapdf.graph_page_geometry COMMAND quantapdf_test_graph_page_geometry)
 set_tests_properties(quantapdf.graph_page_geometry PROPERTIES TIMEOUT 30)
 
-# Private PDF path->Composer IR gate with real QPDF export/PDFium render.
+# Private PDF path->Composer IR gate with real QPDF export/native render.
 add_executable(quantapdf_test_pdf_path_lowering test_pdf_path_lowering.c
   ../src/ir/pdf_content_ir.c ../src/ir/pdf_graphics_state.c
   ../src/ir/pdf_path_lowering.c ../src/ir/ir.c
@@ -450,7 +403,7 @@ add_executable(quantapdf_test_pdf_path_lowering test_pdf_path_lowering.c
 target_include_directories(quantapdf_test_pdf_path_lowering PRIVATE
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_pdf_path_lowering PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium)
+  QuantaPDF::QuantaPDF quantapdf_backend)
 target_compile_features(quantapdf_test_pdf_path_lowering PRIVATE c_std_11)
 if(UNIX)
   target_link_libraries(quantapdf_test_pdf_path_lowering PRIVATE m)
@@ -460,7 +413,7 @@ target_compile_definitions(quantapdf_test_pdf_path_lowering PRIVATE
 add_test(NAME quantapdf.pdf_path_lowering COMMAND quantapdf_test_pdf_path_lowering)
 set_tests_properties(quantapdf.pdf_path_lowering PROPERTIES TIMEOUT 30)
 
-# Pure C11 PDF graphics semantics; no provider, PDFium, or QPDF.
+# Pure C11 PDF graphics semantics; no provider or QPDF.
 add_executable(quantapdf_test_pdf_graphics_state test_pdf_graphics_state.c
   ../src/ir/pdf_content_ir.c ../src/ir/pdf_graphics_state.c)
 target_include_directories(quantapdf_test_pdf_graphics_state PRIVATE
@@ -472,7 +425,7 @@ endif()
 add_test(NAME quantapdf.pdf_graphics_state COMMAND quantapdf_test_pdf_graphics_state)
 set_tests_properties(quantapdf.pdf_graphics_state PROPERTIES TIMEOUT 30)
 
-# Provider-independent pure C11 parser; no PDFium or QPDF in this test.
+# Provider-independent pure C11 parser; no QPDF in this test.
 add_executable(quantapdf_test_pdf_content_ir test_pdf_content_ir.c ../src/ir/pdf_content_ir.c)
 target_include_directories(quantapdf_test_pdf_content_ir PRIVATE
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
@@ -518,7 +471,7 @@ add_executable(quantapdf_test_graph_snapshot test_graph_snapshot.c
   ../src/core/context_lifetime.c ../src/core/output_lifetime.c ../src/snapshot/snapshot_owner.c)
 target_include_directories(quantapdf_test_graph_snapshot PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_graph_snapshot PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium)
+  QuantaPDF::QuantaPDF quantapdf_backend)
 target_compile_definitions(quantapdf_test_graph_snapshot PRIVATE
   QUANTAPDF_TESTING=1
   GRAPH_PDF="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/composition-three-page.pdf"
@@ -533,7 +486,7 @@ set_tests_properties(quantapdf.graph_snapshot PROPERTIES TIMEOUT 30)
 add_executable(quantapdf_test_graph_import test_graph_import.cpp)
 target_include_directories(quantapdf_test_graph_import PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_graph_import PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
+  QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf)
 target_compile_features(quantapdf_test_graph_import PRIVATE cxx_std_20)
 if(MSVC)
   # QPDFPageObjectHelper includes UTF-8 diagram comments in QPDFMatrix.hh.
@@ -545,7 +498,7 @@ set_tests_properties(quantapdf.graph_import PROPERTIES TIMEOUT 30)
 add_executable(quantapdf_test_graph_write test_graph_write.cpp)
 target_include_directories(quantapdf_test_graph_write PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_graph_write PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
+  QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf)
 target_compile_definitions(quantapdf_test_graph_write PRIVATE
   GRAPH_PDF="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/composition-three-page.pdf"
   GRAPH_ENCRYPTED_PDF="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/encrypted-one-page.pdf")
@@ -600,7 +553,7 @@ add_executable(quantapdf_test_ir test_ir.c ../src/ir/ir.c
   ../src/resource/resource_registry.c)
 target_include_directories(quantapdf_test_ir PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_ir PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium)
+  QuantaPDF::QuantaPDF quantapdf_backend)
 target_compile_definitions(quantapdf_test_ir PRIVATE
   QUANTAPDF_TESTING=1
   IR_OUTPUT_PDF="${CMAKE_CURRENT_BINARY_DIR}/ir-detached.pdf")
@@ -618,24 +571,6 @@ target_compile_definitions(quantapdf_test_context PRIVATE
   NON_PDF="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/composition-non-pdf.txt")
 add_test(NAME quantapdf.context COMMAND quantapdf_test_context)
 set_tests_properties(quantapdf.context PROPERTIES TIMEOUT 30)
-
-add_executable(quantapdf_test_backend_foundation
-  test_backend_foundation.c
-  backend_dispatch_test.c)
-target_include_directories(quantapdf_test_backend_foundation PRIVATE
-  "${CMAKE_SOURCE_DIR}/include"
-  "${CMAKE_SOURCE_DIR}/src")
-target_link_libraries(quantapdf_test_backend_foundation PRIVATE
-  QuantaPDF::QuantaPDF
-  quantapdf_backend
-  QuantaPDF::PDFium)
-target_compile_definitions(quantapdf_test_backend_foundation PRIVATE
-  QUANTAPDF_TESTING=1
-  ONE_PAGE_PDF="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/one-page.pdf"
-  POSTER_BASIC_PDF="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/poster-basic.pdf")
-add_test(NAME quantapdf.backend_foundation
-  COMMAND quantapdf_test_backend_foundation)
-set_tests_properties(quantapdf.backend_foundation PROPERTIES TIMEOUT 30)
 
 add_executable(quantapdf_test_status test_status.c)
 target_link_libraries(quantapdf_test_status PRIVATE QuantaPDF::QuantaPDF)
@@ -1258,17 +1193,9 @@ target_compile_definitions(quantapdf_test_links PRIVATE
   PAGE_LINKS_PDF="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/page-links.pdf")
 add_test(NAME quantapdf.links COMMAND quantapdf_test_links)
 
-# Compile the production facade and structure provider without any PDFium
-# sources, headers, imported target or link dependency. Remaining legacy
-# render calls have aborting tripwires, never alternate results.
-# This is a migration test, not a reduced-feature installed SDK configuration.
-get_target_property(_qp_document_sources quantapdf SOURCES)
-get_target_property(_qp_structure_sources quantapdf_backend SOURCES)
-list(FILTER _qp_structure_sources EXCLUDE REGEX "/pdfium_(document|runtime)\\.cpp$")
 add_executable(quantapdf_test_native_document
   test_native_document.cpp test_native_images.cpp test_native_text.cpp
-  test_native_structured.cpp pdfium_forbidden.c
-  ${_qp_document_sources} ${_qp_structure_sources})
+  test_native_structured.cpp)
 target_include_directories(quantapdf_test_native_document PRIVATE
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
 target_compile_features(quantapdf_test_native_document PRIVATE c_std_11 cxx_std_20)
@@ -1276,12 +1203,7 @@ target_compile_definitions(quantapdf_test_native_document PRIVATE
   QUANTAPDF_TESTING=1
   NATIVE_DOCUMENT_OUTPUT_PDF="${CMAKE_CURRENT_BINARY_DIR}/native-document.pdf")
 target_link_libraries(quantapdf_test_native_document PRIVATE
-  qpdf::libqpdf JPEG::JPEG ZLIB::ZLIB)
-if(WIN32)
-  target_link_libraries(quantapdf_test_native_document PRIVATE bcrypt)
-elseif(APPLE)
-  target_link_libraries(quantapdf_test_native_document PRIVATE "-framework Security")
-endif()
+  QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf JPEG::JPEG ZLIB::ZLIB)
 if(UNIX)
   target_link_libraries(quantapdf_test_native_document PRIVATE m)
 endif()
@@ -1293,9 +1215,7 @@ else()
 endif()
 add_test(NAME quantapdf.native_document COMMAND quantapdf_test_native_document)
 set_tests_properties(quantapdf.native_document PROPERTIES
-  TIMEOUT 60 LABELS "conformance;native-document;no-pdfium")
-unset(_qp_document_sources)
-unset(_qp_structure_sources)
+  TIMEOUT 60 LABELS "conformance;native-document")
 set_tests_properties(quantapdf.links PROPERTIES TIMEOUT 30)
 
 add_executable(quantapdf_test_pdf_export test_pdf_export.c)
@@ -1612,19 +1532,6 @@ target_compile_definitions(quantapdf_test_pdf_flatten PRIVATE
 add_test(NAME quantapdf.pdf_flatten COMMAND quantapdf_test_pdf_flatten)
 set_tests_properties(quantapdf.pdf_flatten PROPERTIES TIMEOUT 60)
 
-get_property(_quantapdf_tests DIRECTORY PROPERTY TESTS)
-if(WIN32)
-  set_property(TEST ${_quantapdf_tests} PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST ${_quantapdf_tests} PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST ${_quantapdf_tests} PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-
 # #173 product conformance: validate externally visible SDK contracts separately
 # from backend-internal tests. Existing suites remain the authoritative semantic
 # corpus; labels provide a stable cross-platform release qualification entrypoint.
@@ -1643,19 +1550,6 @@ add_test(NAME quantapdf.product_conformance
     "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/one-page.pdf"
     "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/composition-non-pdf.txt")
 set_tests_properties(quantapdf.product_conformance PROPERTIES TIMEOUT 30)
-
-# Must opt into the same runtime loader search path as the existing CTests:
-# the product test is registered after the earlier directory TESTS enumeration.
-if(WIN32)
-  set_property(TEST quantapdf.product_conformance PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.product_conformance PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.product_conformance PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
 
 set(_qp_conformance_tests
   quantapdf.product_conformance
@@ -1691,7 +1585,7 @@ unset(_qp_test)
 unset(_qp_conformance_tests)
 
 # Private native raster V0 qualification. Standalone pure C11: deliberately
-# does NOT link QuantaPDF::QuantaPDF, qpdf::libqpdf, PDFium or backend objects.
+# does NOT link QuantaPDF::QuantaPDF, qpdf::libqpdf or backend objects.
 add_executable(quantapdf_test_native_ir_raster
   test_ir_raster.c
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c")
@@ -1709,7 +1603,7 @@ add_test(NAME quantapdf.native_ir_raster
 set_tests_properties(quantapdf.native_ir_raster PROPERTIES
   TIMEOUT 15 LABELS "conformance;native-raster")
 
-# Pure C11 general-path raster gate, no QuantaPDF/PDFium/qpdf linking.
+# Pure C11 general-path raster gate, no QuantaPDF/qpdf linking.
 add_executable(quantapdf_test_native_ir_raster_v1
   test_ir_raster_v1.c
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
@@ -1732,8 +1626,7 @@ set_tests_properties(quantapdf.native_ir_raster_v1 PROPERTIES
   TIMEOUT 30 LABELS "conformance;native-raster")
 
 
-# Native IR vs PDFium differential oracle: PDFium and QPDF are test-only
-# dependencies; the independent C11 native-raster suite above remains backend-free.
+# Compare direct IR rasterization with a Composer round trip through the public API.
 add_executable(quantapdf_test_native_ir_raster_oracle
   test_ir_raster_oracle.cpp
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
@@ -1741,7 +1634,7 @@ add_executable(quantapdf_test_native_ir_raster_oracle
 target_include_directories(quantapdf_test_native_ir_raster_oracle PRIVATE
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_native_ir_raster_oracle PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
+  QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf)
 target_compile_features(quantapdf_test_native_ir_raster_oracle PRIVATE
   c_std_11 cxx_std_20)
 target_compile_definitions(quantapdf_test_native_ir_raster_oracle PRIVATE
@@ -1756,24 +1649,8 @@ add_test(NAME quantapdf.native_ir_raster_oracle
   COMMAND quantapdf_test_native_ir_raster_oracle)
 set_tests_properties(quantapdf.native_ir_raster_oracle PROPERTIES
   TIMEOUT 40 LABELS "conformance;native-raster")
-# Registered after the shared CTest environment setup; apply the provider
-# runtime loader directory explicitly, as in product_conformance.
-if(WIN32)
-  set_property(TEST quantapdf.native_ir_raster_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_ir_raster_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_ir_raster_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
 
-
-# Standalone C11 stroke qualification: no PDFium, qpdf or runtime linking.
+# Standalone C11 stroke qualification: no qpdf or runtime linking.
 add_executable(quantapdf_test_native_ir_stroke_butt_v0
   test_ir_stroke_v0.c
   "${PROJECT_SOURCE_DIR}/src/render/ir_stroke_v0.c"
@@ -1797,7 +1674,7 @@ set_tests_properties(quantapdf.native_ir_stroke_butt_v0 PROPERTIES
   TIMEOUT 30 LABELS "conformance;native-raster")
 
 
-# Standalone native Clip C11 test, no PDFium/qpdf or SDK runtime linkage.
+# Standalone native Clip C11 test, no qpdf or SDK runtime linkage.
 add_executable(quantapdf_test_native_ir_clip_rect_v0
   test_ir_clip_v0.c
   "${PROJECT_SOURCE_DIR}/src/render/ir_clip_v0.c"
@@ -1821,7 +1698,7 @@ set_tests_properties(quantapdf.native_ir_clip_rect_v0 PROPERTIES
   TIMEOUT 30 LABELS "conformance;native-raster")
 
 
-# Flat intersection admission is independently compiled without PDFium/qpdf.
+# Flat intersection admission is independently compiled without qpdf.
 add_executable(quantapdf_test_native_clip_intersection_v1
   test_ir_clip_intersection_v1.c
   "${PROJECT_SOURCE_DIR}/src/render/ir_clip_intersection_v1.c"
@@ -1846,8 +1723,7 @@ set_tests_properties(quantapdf.native_clip_intersection_v1 PROPERTIES
   TIMEOUT 30 LABELS "conformance;native-raster")
 
 
-# Independent PDFium differential oracle for Native Clip resource semantics.
-# This target alone links PDFium/qpdf; pure C11 production/native tests do not.
+# Compare flat clip intersections before and after a Composer round trip.
 add_executable(quantapdf_test_native_clip_intersection_oracle
   test_ir_clip_intersection_oracle.cpp
   "${PROJECT_SOURCE_DIR}/src/render/ir_clip_intersection_v1.c"
@@ -1857,7 +1733,7 @@ add_executable(quantapdf_test_native_clip_intersection_oracle
 target_include_directories(quantapdf_test_native_clip_intersection_oracle PRIVATE
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_native_clip_intersection_oracle PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
+  QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf)
 target_compile_features(quantapdf_test_native_clip_intersection_oracle PRIVATE
   c_std_11 cxx_std_20)
 target_compile_definitions(quantapdf_test_native_clip_intersection_oracle PRIVATE
@@ -1871,23 +1747,8 @@ add_test(NAME quantapdf.native_clip_intersection_oracle
   COMMAND quantapdf_test_native_clip_intersection_oracle)
 set_tests_properties(quantapdf.native_clip_intersection_oracle PROPERTIES
   TIMEOUT 40 LABELS "conformance;native-raster")
-# Added after common test environment setup; configure the runtime PDFium path.
-if(WIN32)
-  set_property(TEST quantapdf.native_clip_intersection_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_clip_intersection_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_clip_intersection_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
 
-
-# Pure C11 per-sample polygon Clip conformance: no PDFium/qpdf/SDK links.
+# Pure C11 per-sample polygon Clip conformance: no qpdf/SDK links.
 add_executable(quantapdf_test_native_clip_path_v2
   test_ir_clip_path_v2.c
   "${PROJECT_SOURCE_DIR}/src/render/ir_clip_path_v2.c"
@@ -1911,8 +1772,7 @@ set_tests_properties(quantapdf.native_clip_path_v2 PROPERTIES
   TIMEOUT 30 LABELS "conformance;native-raster")
 
 
-# Differential oracle only: this target links PDFium/qpdf for reference pixels.
-# The pure C11 native_polygon Clip tests/production sources remain engine-free.
+# Compare polygon clips before and after a Composer round trip.
 add_executable(quantapdf_test_native_polygon_clip_oracle
   test_ir_polygon_clip_oracle.cpp
   "${PROJECT_SOURCE_DIR}/src/render/ir_clip_path_v2.c"
@@ -1921,7 +1781,7 @@ add_executable(quantapdf_test_native_polygon_clip_oracle
 target_include_directories(quantapdf_test_native_polygon_clip_oracle PRIVATE
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_native_polygon_clip_oracle PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
+  QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf)
 target_compile_features(quantapdf_test_native_polygon_clip_oracle PRIVATE
   c_std_11 cxx_std_20)
 target_compile_definitions(quantapdf_test_native_polygon_clip_oracle PRIVATE
@@ -1936,22 +1796,8 @@ add_test(NAME quantapdf.native_polygon_clip_oracle
   COMMAND quantapdf_test_native_polygon_clip_oracle)
 set_tests_properties(quantapdf.native_polygon_clip_oracle PROPERTIES
   TIMEOUT 40 LABELS "conformance;native-raster")
-if(WIN32)
-  set_property(TEST quantapdf.native_polygon_clip_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_polygon_clip_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_polygon_clip_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
 
-
-# Native C11 scoped draw sequence: standalone, no PDFium/qpdf/runtime target.
+# Native C11 scoped draw sequence: standalone, no qpdf/runtime target.
 add_executable(quantapdf_test_native_scoped_operations_v0
   test_ir_scoped_operations_v0.c
   "${PROJECT_SOURCE_DIR}/src/render/ir_scoped_operations_v0.c"
@@ -1976,7 +1822,7 @@ set_tests_properties(quantapdf.native_scoped_operations_v0 PROPERTIES
   TIMEOUT 30 LABELS "conformance;native-raster")
 
 
-# Differential oracle ONLY: PDFium/qpdf are linked here, never in native C11.
+# Compare scoped operations before and after a Composer round trip.
 add_executable(quantapdf_test_native_scoped_operations_oracle
   test_ir_scoped_operations_oracle.cpp
   "${PROJECT_SOURCE_DIR}/src/render/ir_scoped_operations_v0.c"
@@ -1985,7 +1831,7 @@ add_executable(quantapdf_test_native_scoped_operations_oracle
 target_include_directories(quantapdf_test_native_scoped_operations_oracle PRIVATE
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_native_scoped_operations_oracle PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
+  QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf)
 target_compile_features(quantapdf_test_native_scoped_operations_oracle PRIVATE
   c_std_11 cxx_std_20)
 target_compile_definitions(quantapdf_test_native_scoped_operations_oracle PRIVATE
@@ -2001,23 +1847,9 @@ add_test(NAME quantapdf.native_scoped_operations_oracle
   COMMAND quantapdf_test_native_scoped_operations_oracle)
 set_tests_properties(quantapdf.native_scoped_operations_oracle PROPERTIES
   TIMEOUT 40 LABELS "conformance;native-raster")
-if(WIN32)
-  set_property(TEST quantapdf.native_scoped_operations_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_scoped_operations_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_scoped_operations_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
 
 # Standalone nested Clip DAG runtime. This pure C11 test intentionally links
-# neither QuantaPDF nor qpdf/PDFium; pixel oracles remain test-only and separate.
+# neither QuantaPDF nor qpdf; pixel oracles remain test-only and separate.
 add_executable(quantapdf_test_native_clip_dag_v3
   test_ir_clip_dag_v3.c
   "${PROJECT_SOURCE_DIR}/src/render/ir_clip_dag_v3.c"
@@ -2041,8 +1873,7 @@ set_tests_properties(quantapdf.native_clip_dag_v3 PROPERTIES
   TIMEOUT 30 LABELS "conformance;native-raster")
 
 
-# Test-only nested Clip DAG oracle: native C11 evaluation vs Writer + PDFium.
-# Only this differential test links PDFium/qpdf, not the native DAG runtime.
+# Compare nested clips before and after a Composer round trip.
 add_executable(quantapdf_test_native_nested_clip_oracle
   test_ir_nested_clip_oracle.cpp
   "${PROJECT_SOURCE_DIR}/src/render/ir_clip_dag_v3.c"
@@ -2051,7 +1882,7 @@ add_executable(quantapdf_test_native_nested_clip_oracle
 target_include_directories(quantapdf_test_native_nested_clip_oracle PRIVATE
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_native_nested_clip_oracle PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
+  QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf)
 target_compile_features(quantapdf_test_native_nested_clip_oracle PRIVATE
   c_std_11 cxx_std_20)
 target_compile_definitions(quantapdf_test_native_nested_clip_oracle PRIVATE
@@ -2067,22 +1898,8 @@ add_test(NAME quantapdf.native_nested_clip_oracle
   COMMAND quantapdf_test_native_nested_clip_oracle)
 set_tests_properties(quantapdf.native_nested_clip_oracle PROPERTIES
   TIMEOUT 40 LABELS "conformance;native-raster")
-if(WIN32)
-  set_property(TEST quantapdf.native_nested_clip_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_nested_clip_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_nested_clip_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
 
-
-# Pure C11 multi-operation nested Clip DAG test, no PDFium/qpdf/runtime links.
+# Pure C11 multi-operation nested Clip DAG test, no qpdf/runtime links.
 add_executable(quantapdf_test_native_scoped_clip_dag_v1
   test_ir_scoped_clip_dag_v1.c
   "${PROJECT_SOURCE_DIR}/src/render/ir_scoped_operations_v1.c"
@@ -2108,8 +1925,7 @@ set_tests_properties(quantapdf.native_scoped_clip_dag_v1 PROPERTIES
   TIMEOUT 30 LABELS "conformance;native-raster")
 
 
-# Test-only QPDF/PDFium differential oracle for private scoped nested Clip DAG.
-# Standalone native C11 scoped DAG test remains independent of both backends.
+# Compare scoped clip graphs before and after a Composer round trip.
 add_executable(quantapdf_test_native_scoped_dag_oracle
   test_ir_scoped_dag_oracle.cpp
   "${PROJECT_SOURCE_DIR}/src/render/ir_scoped_operations_v1.c"
@@ -2120,7 +1936,7 @@ add_executable(quantapdf_test_native_scoped_dag_oracle
 target_include_directories(quantapdf_test_native_scoped_dag_oracle PRIVATE
   "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
 target_link_libraries(quantapdf_test_native_scoped_dag_oracle PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
+  QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf)
 target_compile_features(quantapdf_test_native_scoped_dag_oracle PRIVATE
   c_std_11 cxx_std_20)
 target_compile_definitions(quantapdf_test_native_scoped_dag_oracle PRIVATE
@@ -2134,382 +1950,6 @@ add_test(NAME quantapdf.native_scoped_dag_oracle
   COMMAND quantapdf_test_native_scoped_dag_oracle)
 set_tests_properties(quantapdf.native_scoped_dag_oracle PROPERTIES
   TIMEOUT 40 LABELS "conformance;native-raster")
-if(WIN32)
-  set_property(TEST quantapdf.native_scoped_dag_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_scoped_dag_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_scoped_dag_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-
-# Original source-PDF q/Q/W/W* -> detached Graph/Composer IR -> pure native
-# scoped Clip DAG raster. PDFium is an independent TEST-ONLY original-PDF oracle.
-add_executable(quantapdf_test_native_source_qq_oracle
-  test_native_source_qq_oracle.cpp
-  ../src/graph/graph_page_geometry.c
-  ../src/document/page_composer_ir.c
-  ../src/document/page_content_ir.c
-  ../src/document/document_graph.c
-  ../src/ir/pdf_path_lowering.c
-  ../src/ir/pdf_graphics_state.c
-  ../src/ir/pdf_content_ir.c
-  ../src/ir/ir.c
-  ../src/resource/resource_registry.c
-  ../src/core/context_lifetime.c
-  ../src/core/output_lifetime.c
-  ../src/snapshot/snapshot_owner.c
-  # Compile the test's private FIT planner directly. This avoids relying
-  # on a non-exported symbol from QuantaPDF.dll in Windows builds.
-  ../src/render/native_device_plan.c
-  ../src/render/ir_scoped_operations_v1.c ../src/render/ir_stroke_polyline_v1.c
-  ../src/render/ir_clip_dag_v3.c
-  ../src/render/ir_raster_v1.c
-  ../src/render/ir_raster.c)
-target_include_directories(quantapdf_test_native_source_qq_oracle PRIVATE
-  "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(quantapdf_test_native_source_qq_oracle PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
-target_compile_features(quantapdf_test_native_source_qq_oracle PRIVATE
-  c_std_11 cxx_std_20)
-target_compile_definitions(quantapdf_test_native_source_qq_oracle PRIVATE
-  SOURCE_QQ_PDF="${CMAKE_CURRENT_BINARY_DIR}/native-qq-source.pdf"
-  GROUP_SOURCE_PDF="${CMAKE_CURRENT_BINARY_DIR}/native-group-source.pdf")
-if(MSVC)
-  target_compile_options(quantapdf_test_native_source_qq_oracle PRIVATE /utf-8)
-endif()
-add_test(NAME quantapdf.native_source_qq_oracle
-  COMMAND quantapdf_test_native_source_qq_oracle
-    --corpus-report "${CMAKE_CURRENT_BINARY_DIR}/native-source-corpus.json")
-set_tests_properties(quantapdf.native_source_qq_oracle PROPERTIES
-  TIMEOUT 40 LABELS "conformance;native-raster;source-pdf;source-corpus")
-# Independent manifest/JSON audit. DEPENDS prevents checking a stale result
-# while the generated source oracle is still executing (including -j CTest).
-if(Python3_Interpreter_FOUND)
-  add_test(NAME quantapdf.native_source_corpus_order_report
-    COMMAND "${Python3_EXECUTABLE}"
-      "${PROJECT_SOURCE_DIR}/tests/test_native_source_corpus_report.py"
-      --report "${CMAKE_CURRENT_BINARY_DIR}/native-source-corpus.json"
-      --registry "${PROJECT_SOURCE_DIR}/tests/native_source_corpus.def")
-  set_tests_properties(quantapdf.native_source_corpus_order_report PROPERTIES
-    DEPENDS quantapdf.native_source_qq_oracle
-    TIMEOUT 20 LABELS "conformance;native-raster;source-pdf;source-corpus")
-endif()
-if(WIN32)
-  set_property(TEST quantapdf.native_source_qq_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_source_qq_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_source_qq_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-
-# Real source-PDF leaf /Group admission. Reuse the original PDFium test-only
-# binary, but do NOT count its generated scenario fixtures as external PDFs
-# or as members of the existing 14/36 source corpus manifest.
-add_test(NAME quantapdf.native_page_group_admission
-  COMMAND quantapdf_test_native_source_qq_oracle --page-group-admission)
-set_tests_properties(quantapdf.native_page_group_admission PROPERTIES
-  TIMEOUT 40 LABELS "conformance;native-raster;source-pdf;page-group")
-if(WIN32)
-  set_property(TEST quantapdf.native_page_group_admission
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_page_group_admission
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_page_group_admission
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-# Independently published CC0 PDF source; test-only PDFium validates that
-# the ORIGINAL file renders, while native Graph/IR rejects unsupported text.
-# Reuse the same executable, but NOT the 14/36 generated-fixture registry.
-add_test(NAME quantapdf.external_cc0_text_source
-  COMMAND quantapdf_test_native_source_qq_oracle --external-pdf
-    "${CMAKE_CURRENT_SOURCE_DIR}/external_source_corpus/documents/tinytoolkit.sample-1-page-v1.pdf"
-    --external-report "${CMAKE_CURRENT_BINARY_DIR}/external-cc0-text-status.json")
-set_tests_properties(quantapdf.external_cc0_text_source PROPERTIES
-  TIMEOUT 40 LABELS "conformance;external-corpus;native-raster")
-if(WIN32)
-  set_property(TEST quantapdf.external_cc0_text_source
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.external_cc0_text_source
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.external_cc0_text_source
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-# Independently published CC0 blank Letter PDF: a positive ORIGINAL-file
-# white-composited native V0 raster oracle, distinct from future Path/Clip.
-add_test(NAME quantapdf.external_cc0_blank_native
-  COMMAND quantapdf_test_native_source_qq_oracle --external-blank-pdf
-    "${CMAKE_CURRENT_SOURCE_DIR}/external_source_corpus/documents/tinytoolkit.sample-blank-letter-v1.pdf"
-    --external-report "${CMAKE_CURRENT_BINARY_DIR}/external-cc0-blank-status.json")
-set_tests_properties(quantapdf.external_cc0_blank_native PROPERTIES
-  TIMEOUT 40 LABELS "conformance;external-corpus;native-raster;blank-page")
-if(WIN32)
-  set_property(TEST quantapdf.external_cc0_blank_native
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.external_cc0_blank_native
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.external_cc0_blank_native
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-# The ORIGINAL upstream PDFium black.pdf contains one opaque black /Path
-# fill with /ExtGState normal alpha. Independent source-PDFium pixel oracle.
-add_test(NAME quantapdf.external_pdfium_black_path
-  COMMAND quantapdf_test_native_source_qq_oracle --external-black-pdf
-    "${CMAKE_CURRENT_SOURCE_DIR}/external_source_corpus/documents/pdfium.black-original-v1.pdf"
-    --external-report "${CMAKE_CURRENT_BINARY_DIR}/external-pdfium-black-path-status.json")
-set_tests_properties(quantapdf.external_pdfium_black_path PROPERTIES
-  TIMEOUT 40 LABELS "conformance;external-corpus;native-raster;opaque-path")
-if(WIN32)
-  set_property(TEST quantapdf.external_pdfium_black_path
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.external_pdfium_black_path
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.external_pdfium_black_path
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-# Independently published upstream W n rectangular Clip and one-pixel closed
-# blue stroke. Renderer uses pure C11; PDFium reads the ORIGINAL PDF only.
-add_test(NAME quantapdf.external_pdfium_clipped_stroke
-  COMMAND quantapdf_test_native_source_qq_oracle --external-clip-stroke-pdf
-    "${CMAKE_CURRENT_SOURCE_DIR}/external_source_corpus/documents/pdfium.clip-path-v1.pdf"
-    --external-report "${CMAKE_CURRENT_BINARY_DIR}/external-pdfium-clip-stroke-status.json")
-set_tests_properties(quantapdf.external_pdfium_clipped_stroke PROPERTIES
-  TIMEOUT 40 LABELS "conformance;external-corpus;native-raster;clip-stroke")
-if(WIN32)
-  set_property(TEST quantapdf.external_pdfium_clipped_stroke
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.external_pdfium_clipped_stroke
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.external_pdfium_clipped_stroke
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-# Issue #264: original upstream W* followed by visible text. The independent
-# PDFium source render must remain nonblank while native lowering rejects the
-# entire page, proving that the earlier Clip/fill cannot hide later text.
-add_test(NAME quantapdf.external_pdfium_wstar_late_text
-  COMMAND quantapdf_test_native_source_qq_oracle --external-wstar-pdf
-    "${CMAKE_CURRENT_SOURCE_DIR}/external_source_corpus/documents/pdfium.wstar-late-text-v1.pdf"
-    --external-report "${CMAKE_CURRENT_BINARY_DIR}/external-pdfium-wstar-late-text-status.json")
-set_tests_properties(quantapdf.external_pdfium_wstar_late_text PROPERTIES
-  TIMEOUT 40 LABELS "conformance;external-corpus;native-raster;issue-264")
-if(WIN32)
-  set_property(TEST quantapdf.external_pdfium_wstar_late_text
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.external_pdfium_wstar_late_text
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.external_pdfium_wstar_late_text
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-# Independently published yWorks complex W-only SVG PDF. Six original
-# painted Paths, five W leaves, nine total Clip nodes. Test-only original
-# PDFium vs detached pure C11; NEVER modifies formal five-source counter.
-add_test(NAME quantapdf.external_yworks_svg_w_candidate_pixels
-  COMMAND "${CMAKE_COMMAND}"
-    "-DORACLE=$<TARGET_FILE:quantapdf_test_native_source_qq_oracle>"
-    "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/external_wstar_candidates/documents/yworks.clippath-svg-v1.pdf"
-    "-DREPORT=${CMAKE_CURRENT_BINARY_DIR}/yworks-svg-w-candidate-pixel.json"
-    "-DEXPECTED_SHA256=7c9d3eab0f401537052a5ec4a8c531954aaf354061a9de25080376a9e13cb921"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/check_external_svg_w_candidate_pixel.cmake")
-set_tests_properties(quantapdf.external_yworks_svg_w_candidate_pixels PROPERTIES
-  TIMEOUT 200 LABELS "conformance;native-raster;nonzero-pixel-candidate"
-  PASS_REGULAR_EXPRESSION "svg-W-original-pixel: passed")
-if(WIN32)
-  set_property(TEST quantapdf.external_yworks_svg_w_candidate_pixels
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.external_yworks_svg_w_candidate_pixels
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.external_yworks_svg_w_candidate_pixels
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-# Issue #262: admitted unchanged original yWorks PDF with genuine W* even-odd Clips.
-# Strict original-PDFium vs detached pure-C11 pixel report; counted only through
-# the independent admission + cross-report reconciliation gate.
-add_test(NAME quantapdf.external_pdfium_wstar_pixel_positive
-  COMMAND "${CMAKE_COMMAND}"
-    "-DORACLE=$<TARGET_FILE:quantapdf_test_native_source_qq_oracle>"
-    "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/external_source_corpus/documents/yworks.clippath-cliprule-v1.pdf"
-    "-DREPORT=${CMAKE_CURRENT_BINARY_DIR}/external-pdfium-wstar-pixel-status.json"
-    "-DEXPECTED_SHA256=9d30a67c8194b6822f28ad9ed4848a57c7745e95d11b79267ac5141001a91783"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/check_external_wstar_positive_pixel.cmake")
-set_tests_properties(quantapdf.external_pdfium_wstar_pixel_positive PROPERTIES
-  TIMEOUT 120 LABELS "conformance;external-corpus;native-raster;wstar-pixel-positive;issue-262"
-  PASS_REGULAR_EXPRESSION "wstar-original-pixel: passed")
-if(WIN32)
-  set_property(TEST quantapdf.external_pdfium_wstar_pixel_positive
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.external_pdfium_wstar_pixel_positive
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.external_pdfium_wstar_pixel_positive
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-# Second independently produced rights-checked W* ORIGINAL, separate from
-# the draft's original-source candidate and the prior yWorks positive.
-# The PDF is checked into the offline corpus, byte-hashed independently by
-# the admission gate, and its full-page/direct-PDFium C11 result is separately
-# reconciled (never counted merely because the CTest is registered).
-add_test(NAME quantapdf.external_texample_wstar_pixel_positive
-  COMMAND "${CMAKE_COMMAND}"
-    "-DORACLE=$<TARGET_FILE:quantapdf_test_native_source_qq_oracle>"
-    "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/external_source_corpus/documents/texample.intersecting-rings-v1.pdf"
-    "-DREPORT=${CMAKE_CURRENT_BINARY_DIR}/external-texample-wstar-pixel-status.json"
-    "-DEXPECTED_SHA256=f691ff46e64353ad285a5ddf24c82b956de67b5a6b3ed7d244167a301f36a284"
-    -P "${CMAKE_CURRENT_SOURCE_DIR}/check_external_tikz_wstar_admitted.cmake")
-set_tests_properties(quantapdf.external_texample_wstar_pixel_positive PROPERTIES
-  TIMEOUT 200
-  LABELS "conformance;external-corpus;native-raster;wstar-pixel-positive;issue-262"
-  PASS_REGULAR_EXPRESSION "texample-wstar-original-admitted: passed")
-if(WIN32)
-  set_property(TEST quantapdf.external_texample_wstar_pixel_positive
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.external_texample_wstar_pixel_positive
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.external_texample_wstar_pixel_positive
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-# Independent original-PDFium causal A/B for Clip changes. Generated controls
-# share the same blue Stroke; unsupported cases must fail closed.
-add_test(NAME quantapdf.native_stroke_clip_causal_ab
-  COMMAND quantapdf_test_native_source_qq_oracle
-    --clip-causal-ab
-    "${CMAKE_CURRENT_SOURCE_DIR}/external_source_corpus/documents/pdfium.clip-path-v1.pdf"
-    --generated-prefix "${CMAKE_CURRENT_BINARY_DIR}/269-wclip-control"
-    --external-report "${CMAKE_CURRENT_BINARY_DIR}/269-stroke-clip-causal-ab.json")
-set_tests_properties(quantapdf.native_stroke_clip_causal_ab PROPERTIES
-  TIMEOUT 60
-  LABELS "conformance;external-corpus;native-raster;clip-stroke;issue-384")
-
-# #269 test-generated fractional MediaBox / inherited CropBox NEGATIVE.
-# Explicitly NOT an external-original admission or a Native pixel positive.
-add_test(NAME quantapdf.native_fractional_page_negative
-  COMMAND quantapdf_test_native_source_qq_oracle
-    --fractional-page-negative
-    "${CMAKE_CURRENT_BINARY_DIR}/269-fractional-source"
-    --external-report "${CMAKE_CURRENT_BINARY_DIR}/269-fractional-negative.json")
-set_tests_properties(quantapdf.native_fractional_page_negative PROPERTIES
-  TIMEOUT 60
-  LABELS "conformance;native-raster;source-pdf;fractional-geometry;issue-269")
-if(WIN32)
-  set_property(TEST quantapdf.native_fractional_page_negative
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_fractional_page_negative
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_fractional_page_negative
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-# Independent open-line Stroke controls; deliberately separate from the
-# closed-path causal A/B and from the experimental geometry/reporting matrix.
-add_test(NAME quantapdf.native_open_line_clip_controls
-  COMMAND quantapdf_test_native_source_qq_oracle
-    --open-line-clip-controls
-    "${CMAKE_CURRENT_BINARY_DIR}/384-open-line-control"
-    --external-report "${CMAKE_CURRENT_BINARY_DIR}/384-open-line-clip-controls.json")
-set_tests_properties(quantapdf.native_open_line_clip_controls PROPERTIES
-  TIMEOUT 60
-  LABELS "conformance;external-corpus;native-raster;clip-stroke;issue-384")
-if(WIN32)
-  set_property(TEST quantapdf.native_open_line_clip_controls
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_open_line_clip_controls
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_open_line_clip_controls
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-if(WIN32)
-  set_property(TEST quantapdf.native_stroke_clip_causal_ab
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_stroke_clip_causal_ab
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_stroke_clip_causal_ab
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-
-
-
 
 # Linear Stroke numerical goldens, strict pure C11 and no provider linkage.
 add_executable(quantapdf_test_native_stroke_polyline_v1
@@ -2536,89 +1976,3 @@ add_test(NAME quantapdf.native_stroke_polyline_v1
   COMMAND quantapdf_test_native_stroke_polyline_v1)
 set_tests_properties(quantapdf.native_stroke_polyline_v1 PROPERTIES
   TIMEOUT 30 LABELS "conformance;native-raster")
-
-# Original generated PDF -> owned IR -> V2, independent direct PDFium oracle.
-add_executable(quantapdf_test_native_stroke_polyline_oracle
-  test_ir_stroke_polyline_oracle.cpp
-  ../src/render/native_device_plan.c
-  ../src/graph/graph_page_geometry.c
-  ../src/document/page_composer_ir.c
-  ../src/document/page_content_ir.c
-  ../src/document/document_graph.c
-  ../src/ir/pdf_path_lowering.c
-  ../src/ir/pdf_graphics_state.c
-  ../src/ir/pdf_content_ir.c
-  ../src/ir/ir.c
-  ../src/resource/resource_registry.c
-  ../src/core/context_lifetime.c
-  ../src/core/output_lifetime.c
-  ../src/snapshot/snapshot_owner.c
-  ../src/render/ir_scoped_operations_v1.c ../src/render/ir_stroke_polyline_v1.c
-  ../src/render/ir_clip_dag_v3.c
-  ../src/render/ir_raster_v1.c
-  ../src/render/ir_raster.c)
-target_include_directories(quantapdf_test_native_stroke_polyline_oracle PRIVATE
-  "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src")
-target_link_libraries(quantapdf_test_native_stroke_polyline_oracle PRIVATE
-  QuantaPDF::QuantaPDF quantapdf_backend QuantaPDF::PDFium qpdf::libqpdf)
-target_compile_features(quantapdf_test_native_stroke_polyline_oracle PRIVATE
-  c_std_11 cxx_std_20)
-target_compile_definitions(quantapdf_test_native_stroke_polyline_oracle PRIVATE
-  STROKE_SOURCE_PDF="${CMAKE_CURRENT_BINARY_DIR}/native-stroke-source.pdf")
-if(MSVC)
-  target_compile_options(quantapdf_test_native_stroke_polyline_oracle PRIVATE /utf-8)
-endif()
-add_test(NAME quantapdf.native_stroke_polyline_oracle
-  COMMAND quantapdf_test_native_stroke_polyline_oracle)
-set_tests_properties(quantapdf.native_stroke_polyline_oracle PROPERTIES
-  TIMEOUT 40 LABELS "conformance;native-raster;source-pdf")
-if(WIN32)
-  set_property(TEST quantapdf.native_stroke_polyline_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_stroke_polyline_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_stroke_polyline_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-# Round and zero-dash modes isolate generated source paths; allow sanitizer headroom.
-add_test(NAME quantapdf.native_round_stroke_oracle
-  COMMAND quantapdf_test_native_stroke_polyline_oracle --round)
-add_test(NAME quantapdf.native_zero_dash_oracle
-  COMMAND quantapdf_test_native_stroke_polyline_oracle --zero-dash)
-set_tests_properties(quantapdf.native_round_stroke_oracle quantapdf.native_zero_dash_oracle PROPERTIES
-  TIMEOUT 90 LABELS "conformance;native-raster;source-pdf")
-if(WIN32)
-  set_property(TEST quantapdf.native_round_stroke_oracle quantapdf.native_zero_dash_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_round_stroke_oracle quantapdf.native_zero_dash_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_round_stroke_oracle quantapdf.native_zero_dash_oracle
-    PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()
-
-# Cubic normal strips use actual expanded-edge budgets; keep source isolation.
-add_test(NAME quantapdf.native_cubic_stroke_oracle
-  COMMAND quantapdf_test_native_stroke_polyline_oracle --cubic)
-set_tests_properties(quantapdf.native_cubic_stroke_oracle PROPERTIES
-  TIMEOUT 180 LABELS "conformance;native-raster;source-pdf")
-if(WIN32)
-  set_property(TEST quantapdf.native_cubic_stroke_oracle PROPERTY ENVIRONMENT_MODIFICATION
-    "PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-elseif(APPLE)
-  set_property(TEST quantapdf.native_cubic_stroke_oracle PROPERTY ENVIRONMENT_MODIFICATION
-    "DYLD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-else()
-  set_property(TEST quantapdf.native_cubic_stroke_oracle PROPERTY ENVIRONMENT_MODIFICATION
-    "LD_LIBRARY_PATH=path_list_prepend:${QUANTAPDF_PDFIUM_RUNTIME_DIR}")
-endif()

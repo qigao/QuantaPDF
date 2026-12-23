@@ -16,7 +16,7 @@ extern "C" {
  * detached malloc-owned RGBA8 image, disposed with ir_raster_image_dispose.
  *
  * Unsupported graphs, empty intersections, transforms, extra resources or
- * operations return UNSUPPORTED before publishing pixels. No PDFium or qpdf
+ * operations return UNSUPPORTED before publishing pixels. No qpdf
  * linkage, public ABI changes, fallback or general Clip DAG support. */
 quantapdf_status quantapdf_ir_raster_clip_intersection_v1(
     const quantapdf_ir *ir, size_t page_index,

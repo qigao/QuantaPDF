@@ -21,14 +21,12 @@ typedef struct dispatch_probe {
     int loads;
     int drops;
     int closes;
-    int renders;
     int text_extractions;
     int exports;
     int edit_begins;
     int edit_snapshots;
     int edit_drops;
     quantapdf_status load_result;
-    quantapdf_status render_result;
     quantapdf_status export_result;
     quantapdf_status edit_result;
     quantapdf_status structured_result;
@@ -113,31 +111,6 @@ static quantapdf_status probe_page_box_bounds(
     CHECK(page_index == 0);
     CHECK(box == QUANTAPDF_PAGE_BOX_MEDIA);
     *out_bounds = (quantapdf_rect){ -2.0f, -4.0f, 10.0f, 20.0f };
-    return QUANTAPDF_OK;
-}
-
-static quantapdf_status probe_render_page(
-    void *backend_page, float dpi, float rotation_degrees,
-    const quantapdf_rect *clip, double user_unit, int alpha,
-    quantapdf_backend_bitmap *out_bitmap)
-{
-    probe_page *page = backend_page;
-    CHECK(dpi == 72.0f);
-    CHECK(rotation_degrees == 0.0f);
-    CHECK(clip == NULL);
-    CHECK(user_unit == 2.0);
-    CHECK(alpha == 0);
-    ++page->probe->renders;
-    if (page->probe->render_result != QUANTAPDF_OK)
-        return page->probe->render_result;
-    out_bitmap->data = (unsigned char *)malloc(3);
-    CHECK(out_bitmap->data != NULL);
-    memset(out_bitmap->data, 0x42, 3);
-    out_bitmap->size = 3;
-    out_bitmap->width = 1;
-    out_bitmap->height = 1;
-    out_bitmap->stride = 3;
-    out_bitmap->components = 3;
     return QUANTAPDF_OK;
 }
 
@@ -235,7 +208,6 @@ static const quantapdf_backend_ops probe_ops = {
     .page_bounds = probe_page_bounds,
     .page_user_unit = probe_page_user_unit,
     .page_box_bounds = probe_page_box_bounds,
-    .render_page = probe_render_page,
     .extract_text = probe_extract_text,
     .extract_structured_text = probe_extract_structured_text,
     .export_pages = probe_export_pages,
@@ -249,7 +221,6 @@ void quantapdf_test_backend_dispatch(void)
     dispatch_probe probe = {0};
     quantapdf_document *document = (quantapdf_document *)calloc(1, sizeof(*document));
     quantapdf_page *page = NULL;
-    quantapdf_bitmap *bitmap = NULL;
     quantapdf_text_page *snapshot = NULL;
     quantapdf_pdf_edit *edit = NULL;
     quantapdf_output *output = NULL;
@@ -264,6 +235,7 @@ void quantapdf_test_backend_dispatch(void)
     CHECK(document != NULL);
     CHECK(quantapdf_context_create(&document->context) == QUANTAPDF_OK);
     probe.context = document->context;
+    document->references = 1;
     document->context->test_finalizations = &probe.finalizations;
     document->ops = &probe_ops;
     document->backend = &probe;
@@ -310,15 +282,6 @@ void quantapdf_test_backend_dispatch(void)
     CHECK(bounds.x0 == -4.0f && bounds.y0 == -8.0f);
     CHECK(bounds.x1 == 20.0f && bounds.y1 == 40.0f);
 
-    probe.render_result = QUANTAPDF_ERROR_UNSUPPORTED;
-    CHECK(quantapdf_render_page(page, &bitmap) == QUANTAPDF_ERROR_UNSUPPORTED);
-    CHECK(bitmap == NULL);
-    probe.render_result = QUANTAPDF_OK;
-    CHECK(quantapdf_render_page(page, &bitmap) == QUANTAPDF_OK);
-    CHECK(probe.renders == 2);
-    CHECK(quantapdf_bitmap_data(bitmap, &bytes, &size) == QUANTAPDF_OK);
-    CHECK(size == 3 && bytes[0] == 0x42);
-    quantapdf_drop_bitmap(bitmap);
     CHECK(quantapdf_extract_text(page, &text, &size) == QUANTAPDF_OK);
     CHECK(probe.text_extractions == 1);
     CHECK(size == 4 && strcmp(text, "text") == 0);

@@ -8,13 +8,13 @@
 extern "C" {
 #endif
 
-/* Private pure-C11 source-order composition, independent of qpdf/PDFium.
+/* Private pure-C11 source-order composition, independent of qpdf.
  * This intentionally tiny V1 profile admits EXACTLY two operations:
  * one opaque solid-filled general PATH and one normalized RAW Gray/RGB
  * IMAGE, in either order. No Clip, graphics state, font, Form, paint, soft
  * mask, link or outline is silently ignored. IMAGE uses integer STRETCH
  * bounds and an optional owned alpha plane. Path may use its existing
- * finite affine geometry. No public render API or PDFium fallback.
+ * finite affine geometry. No public render API or renderer fallback.
  *
  * Limits apply to BOTH layer operations: output pixels, Path edges and
  * subpixel tests, normalized source pixels and image destination pixels.
@@ -50,7 +50,7 @@ quantapdf_status quantapdf_ir_raster_mixed_path_two_images_v2(
  * Sum of Path edges/sample work is conservatively bounded by splitting the
  * provided budgets into two per-Path shares; cumulative Image input and
  * painted destination work remain charged. No state, Clip, alpha Path, font,
- * Form, special paint or PDFium fallback is admitted. V1/V2 counts remain
+ * Form, special paint or renderer fallback is admitted. V1/V2 counts remain
  * unchanged; all layers are prevalidated and rasterized before publication. */
 quantapdf_status quantapdf_ir_raster_mixed_two_paths_two_images_v3(
     const quantapdf_ir *ir, size_t page_index,

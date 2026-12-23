@@ -31,7 +31,7 @@ are historical; they do not require compatibility layers or new frameworks.
 The current Source frontend still has small fixed profile restrictions.
 Those are implementation limitations to remove, not the desired product scope.
 Writing a PDF construct does not imply that native page rendering implements it.
-Unsupported functionality reports its actual error; there is no PDFium fallback.
+The native renderer reports unsupported content directly.
 
 The plan records exact merged/candidate identities. In particular, an unmerged
 PR is not part of the current library even when its own CI passes.
@@ -91,4 +91,4 @@ PDF or host-integration feature is not a prerequisite for that Beta.
 ## License
 
 See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md). qpdf, ZLIB and JPEG
-remain private build dependencies. There is no PDFium build/runtime or package.
+remain private build dependencies.

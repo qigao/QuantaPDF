@@ -14,7 +14,7 @@ extern "C" {
  * consumer. Results are detached RGBA and use ir_raster_image_dispose().
  *
  * Other stroke semantics fail UNSUPPORTED and never render partial output.
- * No public SDK, PDFium/qpdf dependency, or silent provider fallback. */
+ * No public SDK, qpdf dependency, or silent provider fallback. */
 quantapdf_status quantapdf_ir_raster_stroke_butt_v0(
     const quantapdf_ir *ir, size_t page_index,
     const quantapdf_ir_raster_v1_limits *limits,

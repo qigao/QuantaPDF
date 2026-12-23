@@ -132,8 +132,7 @@ quantapdf_status quantapdf_pdf_graphics_evaluate_resolved(
             if (!in_path && op->opcode == QUANTAPDF_PDF_OP_END_PATH)
                 continue;
             if (!in_path) { status = QUANTAPDF_ERROR_FORMAT; goto fail; }
-            /* Source-PDF compatibility: PDFium leaves the current clipping
-             * region unchanged for W/W* on a path with no constructors.
+            /* Leave the clip unchanged for W/W* on a path without constructors.
              * Consume the empty W n pair without publishing a Clip node. */
             if (pending_clip && path_begin == clip_operator) {
                 if (op->opcode != QUANTAPDF_PDF_OP_END_PATH) {

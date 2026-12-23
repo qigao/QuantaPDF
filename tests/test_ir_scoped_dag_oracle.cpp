@@ -1,5 +1,5 @@
-/* Test-only QPDF/PDFium reference for private scoped native Clip DAG V1.
- * Native raster and its separate strict C11 conformance remain provider-free. */
+/* Compare direct rasterization of scoped clip graphs with the same scene
+ * exported by Composer and rendered through the public API. */
 #include "backend/qpdf_composer.h"
 #include "render/ir_scoped_operations_v1.h"
 
@@ -117,7 +117,7 @@ struct image {
     std::vector<unsigned char> pixels;
 };
 
-image pdfium_render(const char *name)
+image render_export(const char *name)
 {
     image result;
     quantapdf_document *doc = nullptr;
@@ -166,7 +166,7 @@ void compare(scene& s, const char *filename,
     CHECK(std::fwrite(pdf,1,pdf_size,file)==pdf_size);
     CHECK(std::fclose(file)==0);
     std::free(pdf);
-    image reference=pdfium_render(filename);
+    image reference=render_export(filename);
     CHECK(std::remove(filename)==0);
     for(size_t y=0u;y<SIDE;++y)
         for(size_t x=0u;x<SIDE;++x) {

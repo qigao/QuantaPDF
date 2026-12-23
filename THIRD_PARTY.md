@@ -1,8 +1,7 @@
 # Third-party components
 
-The installed native runtime depends on pinned qpdf, ZLIB and JPEG codec
-packages. Release SDKs redistribute their applicable notices. There is no
-PDFium library, import target, renderer download or runtime.
+The native runtime uses pinned qpdf, zlib and JPEG codec packages.
+QuantaPDF renders pages with its own C11 rasterizer.
 
 ## qpdf
 
@@ -30,17 +29,15 @@ PDFium library, import target, renderer download or runtime.
   IJG acknowledgement
 
 The qpdf and installed libjpeg-turbo copyright files are the authoritative
-redistribution notices for these private dependencies. No PDFium license
-or binary is installed.
+redistribution notices for these private dependencies.
 
-## Historical non-production source fixtures
+## Test documents
 
-Legacy third-party original PDFs in the repository are archival test
-assets only, not part of the newly registered native CI or distributed
-SDK. Their original publishers' licenses and attribution notices still
-apply to those source files. They are not PDFium runtime dependencies.
-Feature acceptance uses new deterministic native-only fixtures and
-negative tests; no external/reference renderer comparison is performed.
+The native tests read third-party PDFs from the
+[external corpus](tests/external_source_corpus/manifest.json). The manifest
+records each source, license and file hash. The original notices, including
+the [BSD notice](tests/external_source_corpus/PDFIUM-BSD-NOTICE.txt), apply
+to those fixtures. The SDK excludes the test documents.
 
 ## Adobe CJK CMaps
 

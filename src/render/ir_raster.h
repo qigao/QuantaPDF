@@ -9,7 +9,7 @@ extern "C" {
 
 /* A private, detached RGBA8 result: row-major, straight alpha, top-left origin.
  * Pixel storage is malloc-owned and must be released by image_dispose().
- * No PDFium, qpdf, runtime context or bitmap handle is retained. */
+ * No qpdf, runtime context or bitmap handle is retained. */
 typedef struct quantapdf_ir_raster_image {
     unsigned char *pixels;
     size_t size;

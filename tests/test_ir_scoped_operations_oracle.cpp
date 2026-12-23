@@ -1,5 +1,5 @@
-/* Test-only PDFium reference for provider-free scoped native raster V0.
- * No PDFium/qpdf calls exist in the production C11 render implementation. */
+/* Compare direct rasterization of scoped operations with the same scene
+ * exported by Composer and rendered through the public API. */
 #include "backend/qpdf_composer.h"
 #include "render/ir_scoped_operations_v0.h"
 
@@ -103,19 +103,19 @@ struct scene {
     }
 };
 
-struct pdfium_image {
+struct export_image {
     int width=0, height=0, stride=0, components=0;
     std::vector<unsigned char> pixels;
 };
 
-pdfium_image pdfium_render(const char *path)
+export_image render_export(const char *path)
 {
     quantapdf_document *doc = nullptr;
     quantapdf_page *page = nullptr;
     quantapdf_bitmap *bitmap = nullptr;
     const unsigned char *pixels = nullptr;
     size_t bytes = 0u;
-    pdfium_image result;
+    export_image result;
     OK(quantapdf_open(path,nullptr,&doc));
     OK(quantapdf_load_page(doc,0,&page));
     OK(quantapdf_render_page(page,&bitmap));
@@ -155,7 +155,7 @@ void compare(scene& s, const char *filename, const probe *samples, size_t n)
     CHECK(std::fwrite(pdf,1,pdf_size,f) == pdf_size);
     CHECK(std::fclose(f) == 0);
     std::free(pdf);
-    pdfium_image expected = pdfium_render(filename);
+    export_image expected = render_export(filename);
     CHECK(std::remove(filename) == 0);
 
     for (size_t y=0; y<SIDE; ++y) for(size_t x=0; x<SIDE; ++x) {
@@ -175,7 +175,7 @@ void compare(scene& s, const char *filename, const probe *samples, size_t n)
     const double mean=error/(double)(SIDE*SIDE*3u);
     if(mean>10.0 || gross>SIDE*SIDE/12u) {
         std::fprintf(stderr,
-            "%s: scoped native/PDFium mismatch mean=%.3f gross=%zu\n",
+            "%s: scoped IR/export mismatch mean=%.3f gross=%zu\n",
             filename,mean,gross);
         CHECK(false);
     }

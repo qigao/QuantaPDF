@@ -148,7 +148,7 @@ quantapdf_status quantapdf_ir_raster_render_v1_scene_accounted(
  * graphics state. An explicit Clip passed to this raster applies to all draws.
  * Unsupported widths/joins/dashes/general stroke transforms fail closed.
  * Optional canonical Clip Path intersection is borrowed only by the _clipped entry points;
- * there is no general stroke, alpha, resource or PDFium fallback.
+ * there is no general stroke, alpha, resource or renderer fallback.
  * The IR is borrowed; pixels are detached.
  * Output is reset on error, and callers dispose previous successful output
  * before reusing a result slot. */

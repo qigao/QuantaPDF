@@ -1,5 +1,5 @@
-/* Test-only PDFium oracle for the strict native flat Clip intersection.
- * Production Native Raster has no PDFium/qpdf linkage or fallback. */
+/* Compare direct rasterization of flat clip intersections with the same scene
+ * exported by Composer and rendered through the public API. */
 #include "backend/qpdf_composer.h"
 #include "render/ir_clip_intersection_v1.h"
 
@@ -105,14 +105,14 @@ struct scene {
     }
 };
 
-struct pdfium_image {
+struct export_image {
     int width = 0, height = 0, stride = 0, components = 0;
     std::vector<unsigned char> data;
 };
 
-pdfium_image render_pdfium(const char *name)
+export_image render_export(const char *name)
 {
-    pdfium_image result;
+    export_image result;
     quantapdf_document *doc = nullptr;
     quantapdf_page *page = nullptr;
     quantapdf_bitmap *bitmap = nullptr;
@@ -163,7 +163,7 @@ void run_case(scene& s, const char *filename,
     CHECK(pdf != nullptr && pdf_size > 0u);
     write_pdf(filename, pdf, pdf_size);
     std::free(pdf);
-    pdfium_image reference = render_pdfium(filename);
+    export_image reference = render_export(filename);
     CHECK(std::remove(filename) == 0);
 
     for (size_t y = 0; y < side; ++y)

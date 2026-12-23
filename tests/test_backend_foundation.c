@@ -1,4 +1,3 @@
-#include "backend/pdfium_document.h"
 #include "backend/qpdf_document.h"
 #include "backend/document_backend.h"
 
@@ -61,77 +60,74 @@ static unsigned char *read_fixture(const char *path, size_t *out_size)
     return data;
 }
 
+static void check_document(const unsigned char *data, size_t size,
+                           int expected_pages, float side)
+{
+    const quantapdf_backend_ops *ops = quantapdf_builtin_backend_ops();
+    void *document = NULL;
+    void *page = NULL;
+    int count = 0;
+    quantapdf_rect bounds = {0};
+
+    CHECK(ops->open_memory(data, size, NULL, &document) == QUANTAPDF_OK);
+    CHECK(document != NULL);
+    CHECK(ops->page_count(document, &count) == QUANTAPDF_OK);
+    CHECK(count == expected_pages);
+    CHECK(ops->load_page(document, 0, &page) == QUANTAPDF_OK);
+    CHECK(page != NULL);
+    CHECK(ops->page_bounds(page, &bounds) == QUANTAPDF_OK);
+    CHECK(bounds.x0 == 0.0f && bounds.y0 == 0.0f);
+    CHECK(bounds.x1 == side && bounds.y1 == side);
+    ops->drop_page(page);
+    ops->close(document);
+}
+
+static void check_blank_page(void)
+{
+    quantapdf_document *document = NULL;
+    quantapdf_page *page = NULL;
+    quantapdf_bitmap *bitmap = NULL;
+    const unsigned char *data = NULL;
+    int width, height, stride, components;
+    size_t size;
+
+    CHECK(quantapdf_open(ONE_PAGE_PDF, NULL, &document) == QUANTAPDF_OK);
+    CHECK(quantapdf_load_page(document, 0, &page) == QUANTAPDF_OK);
+    quantapdf_close(document);
+    CHECK(quantapdf_render_page(page, &bitmap) == QUANTAPDF_OK);
+    quantapdf_drop_page(page);
+    CHECK(quantapdf_bitmap_dimensions(bitmap, &width, &height,
+                                     &stride, &components) == QUANTAPDF_OK);
+    CHECK(width == 72 && height == 72 && components == 3 && stride == 72 * 3);
+    CHECK(quantapdf_bitmap_data(bitmap, &data, &size) == QUANTAPDF_OK);
+    CHECK(size == (size_t)height * (size_t)stride);
+    for (size_t i = 0; i < size; ++i)
+        CHECK(data[i] == 255);
+    quantapdf_drop_bitmap(bitmap);
+}
+
 int main(void)
 {
+    const quantapdf_backend_ops *ops = quantapdf_builtin_backend_ops();
     unsigned char *data;
     size_t size;
     int sentinel = 0;
-    quantapdf_pdfium_document *pdfium_document = NULL;
-    quantapdf_pdfium_page *pdfium_page = NULL;
+    void *backend = &sentinel;
     quantapdf_qpdf_document *qpdf_document = NULL;
-    quantapdf_rect bounds = { -1.0f, -2.0f, -3.0f, -4.0f };
-    int pdfium_page_count = 0;
     int qpdf_page_count = 0;
     unsigned char *rewritten_data = NULL;
     size_t rewritten_size = 0;
-    int iteration;
 
     quantapdf_test_backend_dispatch();
+    check_blank_page();
     data = read_fixture(ONE_PAGE_PDF, &size);
     CHECK(data != NULL);
-
-    {
-        const quantapdf_backend_ops *ops = quantapdf_builtin_backend_ops();
-        void *backend = &sentinel;
-        void *backend_page = NULL;
-        CHECK(ops->open_memory(NULL, size, NULL, &backend) == QUANTAPDF_ERROR_ARGUMENT);
-        CHECK(backend == NULL);
-        CHECK(ops->open_memory(data, size, NULL, NULL) == QUANTAPDF_ERROR_ARGUMENT);
-        CHECK(ops->open_memory(data, size, NULL, &backend) == QUANTAPDF_OK);
-        CHECK(ops->page_count(backend, &pdfium_page_count) == QUANTAPDF_OK);
-        CHECK(pdfium_page_count == 1);
-        CHECK(ops->load_page(backend, 0, &backend_page) == QUANTAPDF_OK);
-        CHECK(ops->page_bounds(backend_page, &bounds) == QUANTAPDF_OK);
-        CHECK(bounds.x1 == 72.0f && bounds.y1 == 72.0f);
-        ops->drop_page(backend_page);
-        ops->close(backend);
-        ops->close(NULL);
-    }
-
-    CHECK(quantapdf_pdfium_open_memory(
-        data, size, NULL, &pdfium_document) == QUANTAPDF_OK);
-    CHECK(pdfium_document != NULL);
-    CHECK(quantapdf_pdfium_page_count(
-        pdfium_document, &pdfium_page_count) == QUANTAPDF_OK);
-    CHECK(pdfium_page_count == 1);
-    CHECK(quantapdf_pdfium_load_page(
-        pdfium_document, 0, &pdfium_page) == QUANTAPDF_OK);
-    CHECK(pdfium_page != NULL);
-    CHECK(quantapdf_pdfium_page_bounds(pdfium_page, &bounds) == QUANTAPDF_OK);
-    CHECK(bounds.x0 == 0.0f);
-    CHECK(bounds.y0 == 0.0f);
-    CHECK(bounds.x1 == 72.0f);
-    CHECK(bounds.y1 == 72.0f);
-    quantapdf_pdfium_drop_page(pdfium_page);
-    quantapdf_pdfium_close(pdfium_document);
-
-    pdfium_document = (quantapdf_pdfium_document *)&sentinel;
-    CHECK(quantapdf_pdfium_open_memory(
-        NULL, size, NULL, &pdfium_document) == QUANTAPDF_ERROR_ARGUMENT);
-    CHECK(pdfium_document == NULL);
-    CHECK(quantapdf_pdfium_open_memory(
-        data, size, NULL, NULL) == QUANTAPDF_ERROR_ARGUMENT);
-
-    for (iteration = 0; iteration < 100; ++iteration) {
-        pdfium_document = NULL;
-        pdfium_page = NULL;
-        CHECK(quantapdf_pdfium_open_memory(
-            data, size, NULL, &pdfium_document) == QUANTAPDF_OK);
-        CHECK(quantapdf_pdfium_load_page(
-            pdfium_document, 0, &pdfium_page) == QUANTAPDF_OK);
-        quantapdf_pdfium_drop_page(pdfium_page);
-        quantapdf_pdfium_close(pdfium_document);
-    }
+    CHECK(ops->open_memory(NULL, size, NULL, &backend) == QUANTAPDF_ERROR_ARGUMENT);
+    CHECK(backend == NULL);
+    CHECK(ops->open_memory(data, size, NULL, NULL) == QUANTAPDF_ERROR_ARGUMENT);
+    ops->close(NULL);
+    for (int iteration = 0; iteration < 100; ++iteration)
+        check_document(data, size, 1, 72.0f);
 
     CHECK(quantapdf_qpdf_open_memory(
         data, size, NULL, &qpdf_document) == QUANTAPDF_OK);
@@ -145,40 +141,13 @@ int main(void)
         data, size, &rewritten_data, &rewritten_size) == QUANTAPDF_OK);
     CHECK(rewritten_data != NULL);
     CHECK(rewritten_size != 0);
-    pdfium_document = NULL;
-    pdfium_page = NULL;
-    CHECK(quantapdf_pdfium_open_memory(
-        rewritten_data,
-        rewritten_size,
-        NULL,
-        &pdfium_document) == QUANTAPDF_OK);
-    CHECK(quantapdf_pdfium_load_page(
-        pdfium_document, 0, &pdfium_page) == QUANTAPDF_OK);
-    quantapdf_pdfium_drop_page(pdfium_page);
-    quantapdf_pdfium_close(pdfium_document);
+    check_document(rewritten_data, rewritten_size, 1, 72.0f);
     free(rewritten_data);
-
     free(data);
+
     data = read_fixture(POSTER_BASIC_PDF, &size);
     CHECK(data != NULL);
-    pdfium_document = NULL;
-    pdfium_page = NULL;
-    pdfium_page_count = 0;
-    bounds = (quantapdf_rect){ -1.0f, -2.0f, -3.0f, -4.0f };
-    CHECK(quantapdf_pdfium_open_memory(
-        data, size, NULL, &pdfium_document) == QUANTAPDF_OK);
-    CHECK(quantapdf_pdfium_page_count(
-        pdfium_document, &pdfium_page_count) == QUANTAPDF_OK);
-    CHECK(pdfium_page_count == 3);
-    CHECK(quantapdf_pdfium_load_page(
-        pdfium_document, 0, &pdfium_page) == QUANTAPDF_OK);
-    CHECK(quantapdf_pdfium_page_bounds(pdfium_page, &bounds) == QUANTAPDF_OK);
-    CHECK(bounds.x0 == 0.0f);
-    CHECK(bounds.y0 == 0.0f);
-    CHECK(bounds.x1 == 200.0f);
-    CHECK(bounds.y1 == 200.0f);
-    quantapdf_pdfium_drop_page(pdfium_page);
-    quantapdf_pdfium_close(pdfium_document);
+    check_document(data, size, 3, 200.0f);
     free(data);
     fprintf(stderr, "[quantapdf.backend_foundation] complete\n");
     return EXIT_SUCCESS;

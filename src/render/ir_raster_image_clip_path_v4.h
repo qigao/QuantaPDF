@@ -16,7 +16,7 @@ extern "C" {
  * Image and Path both render to detached transparent layers. Clip V1's
  * original 4x4 subpixel mask is applied ONLY to Image #0; Path #1 is
  * rasterized without inheriting the old Clip. Edge/sample budgets are
- * conservatively divided between layers. No qpdf/PDFium/renderer backend,
+ * conservatively divided between layers. No qpdf/renderer backend,
  * public ABI change or implicit fallback. Failure resets all output fields.
  */
 quantapdf_status quantapdf_ir_raster_clipped_image_then_path_v4(

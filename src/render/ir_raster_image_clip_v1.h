@@ -12,7 +12,7 @@ extern "C" {
  * operation with one graphics state referencing one Clip PATH resource.
  * The Clip is rasterized on the same 4x4 per-pixel grid as native Path V1,
  * using a one-page mask before integer source-over. There is no PDF writer,
- * PDFium/qpdf fallback, source/Graph ownership or public SDK ABI.
+ * renderer fallback, source/Graph ownership or public SDK ABI.
  *
  * Bounds must be page-contained integer STRETCH, and no unrelated resource,
  * page or operation can be ignored. Both limits independently gate native

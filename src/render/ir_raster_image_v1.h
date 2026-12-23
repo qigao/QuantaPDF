@@ -20,7 +20,7 @@ extern "C" {
  * Limits independently bound the output pixel count, cumulative source image
  * pixels, and cumulative destination sampling work (overlaps count again).
  *
- * No source/Graph, qpdf, PDFium, font/image decoder or backend is consulted.
+ * No source/Graph, qpdf, font/image decoder or backend is consulted.
  * Output is always reset on any error; no partial pixels are published.
  * The caller owns and disposes the result with image_dispose(). */
 typedef struct quantapdf_ir_raster_image_v1_limits {

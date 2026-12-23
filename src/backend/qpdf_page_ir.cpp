@@ -2316,7 +2316,7 @@ void page_content_resources(QPDFPageObjectHelper& page,
 
 /* A strictly parsed zero-paint page owns a valid Page IR with no
  * operations or resources. The SINGLE C11 raster handles white page
- * materialization; no PDFium, backend image or alternate parser path. */
+ * materialization; no backend image or alternate parser path. */
 quantapdf_ir materialize_blank_page(const admission& source)
 {
     quantapdf_ir ir={};

@@ -36,7 +36,7 @@ endif()
 
 # Canonical private C11 Source mixed raster objects: compiled ONCE and
 # embedded in the product library or standalone original-source tests.
-# No qpdf/PDFium headers or runtime links, no installed/exported target.
+# No qpdf headers or runtime links, no installed/exported target.
 add_library(quantapdf_native_raster_objects OBJECT
   "${CMAKE_CURRENT_SOURCE_DIR}/src/render/ir_raster_scoped_mixed_v5.c"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/render/ir_raster_image_clip_v1.c"
@@ -56,7 +56,7 @@ endif()
 
 # Canonical provider-free C11 RGB output converter; reuse the exact
 # compiled object in the product, the standalone converter test and the
-# original-source oracle. No QPDF/PDFium library is linked to this target.
+# original-source oracle. No QPDF library is linked to this target.
 add_library(quantapdf_native_rgb_objects OBJECT
   "${CMAKE_CURRENT_SOURCE_DIR}/src/render/native_backend_rgb_v1.c")
 target_compile_features(quantapdf_native_rgb_objects PRIVATE c_std_11)
@@ -234,8 +234,7 @@ install(FILES
   "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY.md"
   DESTINATION "${CMAKE_INSTALL_DATADIR}/quantapdf")
 
-# The native-only suite has no PDFium input, rendering or oracle. Legacy
-# reference-comparison fixtures are not compiled or executed.
+# Register only the native suite and its PDF fixtures.
 if(QUANTAPDF_BUILD_TESTS)
   target_compile_definitions(quantapdf PRIVATE QUANTAPDF_TESTING=1)
   include(CTest)

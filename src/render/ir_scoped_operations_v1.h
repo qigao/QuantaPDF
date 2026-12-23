@@ -10,7 +10,7 @@ extern "C" {
  * Graphics State and optional Clip Path/Intersection DAG (<=9 total nodes,
  * depth <=4, <=4 unique leaves per operation). Only unused prefix intersections
  * proven as ordered suffixes of later used roots are permitted. Unrelated or
- * malformed resources fail closed. No partial output or PDFium/qpdf fallback. */
+ * malformed resources fail closed. No partial output or renderer fallback. */
 quantapdf_status quantapdf_ir_raster_scoped_operations_v1(
     const quantapdf_ir *ir, size_t page_index,
     const quantapdf_ir_raster_v1_limits *limits,

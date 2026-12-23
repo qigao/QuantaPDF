@@ -1,5 +1,11 @@
 # PDFium production removal — native-only architecture
 
+This record describes the original cutover. For current capabilities see
+[the native feature plan](../native-feature-plan.md). The old reference
+executables, SDK runtime hooks and cross-renderer test registrations have
+since been removed. The native suite still uses original PDF files from the
+[external corpus](../../tests/external_source_corpus/manifest.json).
+
 Implemented in [PR #468](https://github.com/qigao/QuantaPDF/pull/468).
 The objective is **deletion before feature parity**, not keeping PDFium
 until comparisons are good enough.

@@ -19,10 +19,17 @@ cmake --build --preset ci-asan-ubsan
 ctest --preset ci-asan-ubsan --stop-on-failure
 ```
 
-Windows/macOS jobs are ordinary matrix jobs; there is no `full-ci` label gate
-in the current workflow. The current CI does not run an installer/consumer
-project, a Poppler/PDFium comparison, or all the old SDK test registrations.
-It also does not upload SDK release artifacts.
+The native suite tests rendering against expected pixels and checks failure
+results and ownership. The backend foundation case exercises the built-in
+document operations, reopens a rewritten PDF, and reads a rendered bitmap
+after the page and document have been released. External PDF fixtures retain
+their original provenance and go through the same native renderer.
+
+The old cross-renderer executables and runtime search paths have been
+removed. Historical measurement reports describe the revisions that produced
+them. The remaining legacy SDK registrations in `tests/CMakeLists.txt` are
+outside the current CI suite. CI also excludes installer/consumer projects
+and release artifact uploads.
 
 ## Functional coverage to finish
 

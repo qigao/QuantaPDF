@@ -1,5 +1,5 @@
-/* Differential conformance for a bounded nested Clip DAG. This test alone
- * uses QPDF Composer + PDFium; the native Clip DAG and Raster remain C11-only. */
+/* Compare direct rasterization of nested clips with the same scene
+ * exported by Composer and rendered through the public API. */
 #include "backend/qpdf_composer.h"
 #include "render/ir_clip_dag_v3.h"
 
@@ -108,7 +108,7 @@ struct raster {
     int width=0,height=0,stride=0,components=0;
     std::vector<unsigned char> data;
 };
-raster render_pdfium(const char *filename)
+raster render_export(const char *filename)
 {
     raster r;
     quantapdf_document *doc=nullptr;
@@ -154,7 +154,7 @@ void compare(scene& s, const char *file, const pixel *goldens, size_t n)
     CHECK(std::fwrite(pdf,1,pdf_size,fp)==pdf_size);
     CHECK(std::fclose(fp)==0);
     std::free(pdf);
-    raster reference=render_pdfium(file);
+    raster reference=render_export(file);
     CHECK(std::remove(file)==0);
 
     for(size_t y=0;y<SIDE;++y) for(size_t x=0;x<SIDE;++x) {

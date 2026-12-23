@@ -18,7 +18,7 @@ extern "C" {
  * - Both render to detached temporary alpha layers, which are combined
  *   in original paint order and published only after full success.
  *
- * No Image/Path mixing, generic Clip DAG, PDFium/qpdf dependency, public
+ * No Image/Path mixing, generic Clip DAG, qpdf dependency, public
  * ABI or production renderer cutover is implied. The earlier shared-Clip
  * V2 signature continues to require BOTH images clipped. */
 quantapdf_status quantapdf_ir_raster_restored_raw_images_v3(

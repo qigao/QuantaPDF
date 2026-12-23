@@ -1,6 +1,5 @@
-/* Independent PDFium oracle: Native Polygon Clip V2 itself is pure C11
- * with no backend linkage. Only this conformance executable depends on
- * QuantaPDF's existing PDF writer and PDFium reader/raster renderer. */
+/* Compare direct rasterization of polygon clips with the same scene
+ * exported by Composer and rendered through the public API. */
 #include "backend/qpdf_composer.h"
 #include "render/ir_clip_path_v2.h"
 
@@ -86,7 +85,7 @@ struct reference {
     std::vector<unsigned char> pixels;
 };
 
-reference render_pdfium(char const* file)
+reference render_export(char const* file)
 {
     quantapdf_document *doc = nullptr;
     quantapdf_page *page = nullptr;
@@ -137,7 +136,7 @@ void compare(scene& s, const char* name, const probe *probes, size_t n)
     CHECK(std::fwrite(pdf, 1, size, f) == size);
     CHECK(std::fclose(f) == 0);
     std::free(pdf);
-    reference rendered = render_pdfium(name);
+    reference rendered = render_export(name);
     CHECK(std::remove(name) == 0);
 
     for (size_t y=0; y<SIDE; ++y) for(size_t x=0; x<SIDE; ++x) {
@@ -156,7 +155,7 @@ void compare(scene& s, const char* name, const probe *probes, size_t n)
     }
     double mean = error / (double)(SIDE * SIDE * 3u);
     if (mean > 10.0 || gross > SIDE * SIDE / 12u) {
-        std::fprintf(stderr, "%s native/PDFium mismatch mean=%.3f gross=%zu\n",
+        std::fprintf(stderr, "%s IR/export mismatch mean=%.3f gross=%zu\n",
                      name, mean, gross);
         CHECK(false);
     }
