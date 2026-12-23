@@ -74,6 +74,18 @@
     }
   },
   "tests": {
+    "quantapdf.export_table": {
+      "tool": "python",
+      "args": ["-B", "$root/tests/test_check_exports.py"],
+      "timeout": 30,
+      "labels": ["sdk", "exports"]
+    },
+    "quantapdf.sdk_test_data_boundary": {
+      "tool": "python",
+      "args": ["-B", "$root/tests/test_sdk_test_data_boundary.py"],
+      "timeout": 30,
+      "labels": ["sdk", "fixtures"]
+    },
     "quantapdf_native_device_plan": {
       "sources": {"files": ["../test_native_device_plan.c", "../../src/render/native_device_plan.c"]},
       "private": {"includeDirs": ["$root/include", "$root/src"]},

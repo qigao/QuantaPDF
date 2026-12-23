@@ -42,6 +42,10 @@ records each source, license and file hash. The original notices, including
 the [BSD notice](tests/external_source_corpus/PDFIUM-BSD-NOTICE.txt), apply
 to those fixtures. The SDK excludes the test documents.
 
+The [intersecting rings](https://texample.net/intersecting-rings/) test
+document by Dominique Wuertz was published by TeXample under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+
 ## Adobe CJK CMaps
 
 The runtime contains numeric tables derived from these Adobe resources.

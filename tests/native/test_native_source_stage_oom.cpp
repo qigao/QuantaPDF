@@ -721,7 +721,7 @@ static bool exact_texample_private_ir(const quantapdf_ir& ir)
     }
     return true;
 }
-/* Existing original TeXample Source/OOM CTest, no generated PDF and
+/* Existing original TeXample Source/OOM test, no generated PDF and
  * no second test target: borrow EACH exact closed 4-cubic-by-2 black
  * original S from the full owned Source M3 IR. The private 238x181
  * physical sample grid does NOT rescale the original 237.133x180.44
@@ -1921,7 +1921,7 @@ static int m2a_ordered_text_image_source_contract(
              * page. Each failure must clean the entire owned IR; replay
              * first/middle/final failures on the unchanged original.
              * This avoids redundant full font parses under the fixed
-             * 40-second ASan Source/OOM CTest deadline. */
+             * 40-second ASan Source/OOM test deadline. */
             CHECK(source_allocations>=5u && source_allocations<=32u);
             for(size_t fail=1u;fail<=source_allocations;++fail) {
                 quantapdf_ir denied{};
@@ -2035,7 +2035,7 @@ static int m2a_ordered_text_image_source_contract(
  * Source/Context and one C11 V5 page; never three independent renders.
  * All metadata/output are detached only after complete Source EOF.
  *
- * This is the existing second Source/OOM CTest invocation, under its
+ * This is the existing second Source/OOM test invocation, under its
  * own unchanged 40-second sanitizer timeout; keep its injections
  * bounded to the two new three-paint originals. */
 static int m2b1_ordered_source_ir_contract(
@@ -6322,11 +6322,11 @@ int main(int argc,char **argv)
         return cmap_source_contracts(limits);
     if(argc==2 && std::strcmp(argv[1],"--content-streams")==0)
         return content_stream_source_contracts(limits);
-    /* The production master #2307 sanitizer RED was CTest's 40-second
+    /* The sanitizer run on master #2307 hit the 40-second
      * deadline for TWO independent Source/OOM suites in one invocation,
      * not an allocator, geometry or Bitmap failure. Run the exact same
      * M2a suite through this existing test-linked production executable,
-     * but with its own 40-second CTest lease. No test case is discarded. */
+     * but with its own 40-second test timeout. No test case is discarded. */
     if(argc==2 && std::strcmp(argv[1],"--m2a")==0) {
         CHECK(m2a_ordered_text_image_source_contract(limits)==EXIT_SUCCESS);
         CHECK(m2b1_ordered_source_ir_contract(limits)==EXIT_SUCCESS);

@@ -6,18 +6,19 @@ There is no compatibility requirement for old declarations or old test layouts.
 
 ## What runs today
 
-The top-level `CMakeLists.txt` registers `tests/native` when tests are enabled.
-At master `c68b89346aa2e3f01cd4c17daeee6aea7cdbd3b0` this is 69 tests.
-[Native CI #2407](https://github.com/qigao/QuantaPDF/actions/runs/41626185987)
-passes them on Linux Release, Linux ASan/UBSan, macOS ARM64 and Windows
-LLVM-MinGW. The Windows job checks the actual DLL exports.
+[Native CI](../.github/workflows/ci.yml) runs the [Slate test suite](../tests/native/module.json)
+on Linux x64, macOS ARM64 and Windows x64. Use the [native setup](ci.md#slate-builds)
+and run the full suite from the repository root.
 
 ```sh
-cmake --build --preset ci-native
-ctest --preset ci-native --stop-on-failure
-cmake --build --preset ci-asan-ubsan
-ctest --preset ci-asan-ubsan --stop-on-failure
+slate exec restore
+slate build --preset release-tests
+slate test --preset release-tests
 ```
+
+Linux CI also builds and tests with `--preset asan-ubsan`. The release jobs
+stage the SDK and check its license notices and test-data exclusions. Windows
+checks the actual DLL exports in both the test build and the installed SDK.
 
 The native suite tests rendering against expected pixels and checks failure
 results and ownership. The backend foundation case exercises the built-in
@@ -25,11 +26,11 @@ document operations, reopens a rewritten PDF, and reads a rendered bitmap
 after the page and document have been released. External PDF fixtures retain
 their original provenance and go through the same native renderer.
 
-The old cross-renderer executables and runtime search paths have been
-removed. Historical measurement reports describe the revisions that produced
-them. The remaining legacy SDK registrations in `tests/CMakeLists.txt` are
-outside the current CI suite. CI also excludes installer/consumer projects
-and release artifact uploads.
+[Native CI #2407](https://github.com/qigao/QuantaPDF/actions/runs/41626185987)
+recorded 69 tests at `c68b89346aa2e3f01cd4c17daeee6aea7cdbd3b0`. That count
+belongs to the historical revision. Use `slate test --preset release-tests --list`
+to see the cases enabled on the current host. CI excludes standalone
+installer/consumer projects and release artifact uploads.
 
 ## Functional coverage to finish
 
@@ -40,7 +41,7 @@ and release artifact uploads.
 | Form/alpha/pattern/appearance | Some writer/Composer code and historical tests | Actual native output (A5) |
 | Document/edit/export/compose/security APIs | Implementations and legacy tests exist; one annotation transaction test is in the native suite | Port relevant tests to current APIs and run the functions promised by the release (A6) |
 | Ownership/failure | Real Context/Source/C11 failure and lifetime tests | Keep useful correctness coverage without compatibility/defensive guard targets (A1/A7) |
-| SDK artifacts | Install rules exist | Build identities, package contents, notices, checksums and actual promised platform artifacts (A7) |
+| SDK artifacts | Release SDK staging, test data and license checks, Windows export verification | Build identities, checksums and published platform artifacts (A7) |
 
 Test counts can change. Rewrite old callers when the API changes. A private
 primitive passing, an intentionally unsupported case, or code merely existing

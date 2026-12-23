@@ -522,59 +522,37 @@ tasks of removing visible and hidden data, see
 
 ## Build and package
 
-The authoritative compiler/dependency setup is
-[the current workflow](../.github/workflows/ci.yml) with
-[presets/CI.json](../presets/CI.json). Windows uses LLVM-MinGW; Linux/macOS use
-runner Clang. Use the selected platform/triplet and the same build's libraries.
-
-### Slate SDK
-
-Follow the [native toolchain setup](ci.md#slate-builds) and run
+Follow the [native toolchain setup](ci.md#slate-builds) in the
+[CI workflow](../.github/workflows/ci.yml). The [Slate project](../slate.json)
+uses LLVM-MinGW on Windows and Clang on Linux and macOS. The `release`
+preset builds the SDK separately from the `release-tests` build with private
+test hooks.
 
 ```sh
 slate exec restore
-slate build --preset release
 slate install --preset release --target quantapdf --components runtime,dev --prefix build/sdk
+slate exec check-sdk -- build/sdk
 ```
 
-Use the installed `share/slate/quantapdf/pkg.json` entry in the consuming
-project's `libraries` array. Add `quantapdf` to the consuming target's
-`private.deps`. The Windows x64 build provides an LLVM-MinGW import library
-and stages runtime DLLs in `bin`. Linux and macOS use static libraries.
-The `release-tests` preset enables test hooks in a separate build directory.
+On Windows, verify the exports with
+`slate exec check-exports -- build/sdk/bin/quantapdf.dll`. Update the export
+manifest with the public header when the API changes.
 
-### CMake SDK
-
-```sh
-cmake --preset ci-native
-cmake --build --preset ci-native
-ctest --preset ci-native --stop-on-failure
-cmake --install build/ci-native --prefix stage/sdk
-```
-
-There are no installer/consumer test projects or compiler probes. The existing
-native setup uses ccache and pinned dependency/download caches with curl-only
-external transfers. A native command failure must terminate its script.
-
-The install layout currently contains:
-
-| Location | Contents |
+| Installed path | Contents |
 | --- | --- |
-| `include/quantapdf/quantapdf.h` | Current public declarations |
-| `bin/` and/or `lib/` | Native library/import library; static builds include their required private backend archive |
-| `lib/cmake/QuantaPDF/` | Current package config and targets |
-| `share/quantapdf/` | Project/dependency notices and SDK notes |
+| `include/quantapdf/quantapdf.h` | Public declarations |
+| `bin/` | Windows runtime DLLs |
+| `lib/` | LLVM-MinGW import library on Windows, static archives on Linux and macOS |
+| `share/slate/quantapdf/pkg.json` | Slate package metadata |
+| `lib/pkgconfig/quantapdf.pc` | pkg-config metadata |
+| `share/quantapdf/` | Project license, dependency notices and SDK notes |
 
-```cmake
-find_package(QuantaPDF CONFIG REQUIRED)
-target_link_libraries(my_application PRIVATE QuantaPDF::QuantaPDF)
-```
-
-These are the current names and layout, and may change with the API. Version
-numbers identify a build, not a supported older caller. Package version matching
-and the historical v2 export-baseline name are cleanup items under A1. An export
-check should describe the current intended header/library pair and be updated
-with API changes.
+Add the path to `share/slate/quantapdf/pkg.json` under the installed prefix
+to the consuming project's `libraries` array. Add `quantapdf` to the target's
+`private.deps`. For pkg-config, add the installed `lib/pkgconfig` directory
+to `PKG_CONFIG_PATH` and query `pkg-config --cflags --libs quantapdf`.
+Use the header and libraries from the same build and platform. Version
+numbers identify builds and carry no compatibility guarantee.
 
 ## Page regions and transparency
 

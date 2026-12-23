@@ -10,6 +10,16 @@
       "description": "Install the pinned native vcpkg dependencies for the host",
       "tool": "python",
       "args": ["$root/slates/restore.py", "${host:rid}"]
+    },
+    "check-exports": {
+      "description": "Compare a Windows DLL's complete export table with the public API manifest",
+      "tool": "python",
+      "args": ["$root/tools/qualification/check_exports.py", "$root/abi/quantapdf-v2.exports"]
+    },
+    "check-sdk": {
+      "description": "Check a staged SDK for test-only data and required notices",
+      "tool": "python",
+      "args": ["$root/tools/qualification/sdk_test_data_boundary.py"]
     }
   },
   "styles": {"strict": {"options": {"warnings": "strict", "werror": true}, "flags": ["-Wpedantic"]}},

@@ -23,8 +23,8 @@
   Windows 当前导出检查通过。
 - [#607](https://github.com/qigao/QuantaPDF/pull/607) 的反向 sibling Bitmap/receipt
   增量已通过 PR CI，但尚未合并，不能计入 master 功能。
-- qpdf 文档操作、编辑、Composer、文本提取等已有代码；当前顶层 CMake 只注册
-  `tests/native`。旧 `tests/CMakeLists.txt` 中的完整 SDK 回归没有因此自动获得验收。
+- qpdf 文档操作、编辑、Composer、文本提取等已有代码。当前 Slate 套件由
+  `tests/native/module.json` 注册，旧 SDK 回归中尚未移入该套件的用例仍待验收。
 - 重置时已打开文档持有 qpdf 对象，而 native page bridge 又交出原始字节并由 Source
   重新解析；带非空密码的 render view 被拒绝。下述 A1 增量消除了这条重复路径。
 - 现行公开版本号、`struct_size`、V1/V2/V8/V9/V10 等标记和导出基线仍在代码中；
@@ -1524,7 +1524,7 @@ Windows 系统替代字体和内嵌字体按实际字体分别重建。只接受
   透明图形、页面几何与编辑后的重开。旧 #271/#336/#343 的未入库/来源未确认样本
   不计入现有覆盖，也不作为实现核心功能的前置条件。
 - LLVM/LLVM-MinGW、ccache 与 curl 保留；CI 命令失败立即失败。发布包包含当前
-  header/library、实际依赖、CMake target、许可、构建身份和校验和。
+  header/library、实际依赖、Slate 包元数据、许可、构建身份和校验和。
 - 统一 README、SDK 合同、能力表和实际测试注册；没有历史 API/ABI 兼容承诺。
 
 ## 实施次序与 Beta

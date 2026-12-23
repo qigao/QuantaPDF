@@ -12,7 +12,7 @@ The measured minimum squared-distance margin is `1.36743984063e-06`; the minimum
 
 Physical sample positions are `(x + (sx + 0.5)/4, y + (sy + 0.5)/4)` inside the original 237.133 x 180.44 point page, at 72 DPI. Source scale is exactly one; 238 x 181 is only the enclosing allocation. The original orange even-odd Fill is intersected geometrically with the original W* Clip at shared samples, then followed by the two Q-restored black closed Strokes. Each layer uses the existing V1 integer opaque source-over/coverage resolution, in source order.
 
-To reproduce, compile the reference source directly with a C++20 compiler and pass an output `.rgba` path; compare its bytes and SHA256 to this fixture. No CMake project, installed SDK consumer, CI workflow or second production renderer is involved.
+To reproduce, compile the reference source directly with a C++20 compiler and pass an output `.rgba` path; compare its bytes and SHA256 to this fixture. The reference generator runs independently of the production renderer.
 
 ## Original physical 96/144-DPI TeXample (M4c)
 

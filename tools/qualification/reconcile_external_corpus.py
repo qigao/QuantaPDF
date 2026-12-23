@@ -2,7 +2,7 @@
 """Fail-closed cross-check of external PDF admission and actual semantic evidence.
 
 Do not derive native support from a manifest declaration or PDFium rendering.
-Only exact, known and executed CTest semantic reports may increase a counter.
+Only exact, known and executed semantic test reports may increase a counter.
 """
 import argparse
 import json

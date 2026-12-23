@@ -127,7 +127,7 @@ static int path_commands_cases(const std::string& filename,bool multi=false,unsi
         for(unsigned closing:{0u,1u,2u})for(bool encrypted:{false,true})
             CHECK(run(65u,0u,4u,true,true,encrypted,0u,layout,closing)==EXIT_SUCCESS);
     } else if(multi) {
-        // Keep the complete matrix in bounded CTest groups under the existing
+        // Keep the complete matrix in bounded test groups under the existing
         // timeout, including sanitizer runs. Each group owns its PDF filename.
         const size_t count=selection==4u?3u:selection==5u?65u:2u;
         for(unsigned layout:{0u,1u,2u})for(unsigned closing:{0u,1u,2u})

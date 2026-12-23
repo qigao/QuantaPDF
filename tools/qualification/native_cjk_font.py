@@ -1,7 +1,7 @@
 """Rebuild the original grid glyphs for the native horizontal CMap tests.
 
 Uses the same optional fontTools dependency as native_ttf_reference.py.
-The checked-in TTF lets CTest run without Python or installed CJK fonts.
+The native tests use this TTF without running the generator or installing CJK fonts.
 """
 from pathlib import Path
 

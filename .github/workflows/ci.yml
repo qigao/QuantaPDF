@@ -24,10 +24,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {rid: linux-x64, runner: ubuntu-24.04, triplet: x64-linux, preset: ci-native, shared: "OFF"}
-          - {rid: linux-x64, runner: ubuntu-24.04, triplet: x64-linux, preset: ci-asan-ubsan, shared: "OFF"}
-          - {rid: macos-arm64, runner: macos-15, triplet: arm64-osx, preset: ci-native, shared: "OFF"}
-          - {rid: windows-x64, runner: windows-2025, triplet: qigao-x64-windows-llvm-mingw, preset: ci-native, shared: "ON"}
+          - {rid: linux-x64, runner: ubuntu-24.04, triplet: x64-linux, preset: release-tests}
+          - {rid: linux-x64, runner: ubuntu-24.04, triplet: x64-linux, preset: asan-ubsan}
+          - {rid: macos-arm64, runner: macos-15, triplet: arm64-osx, preset: release-tests}
+          - {rid: windows-x64, runner: windows-2025, triplet: qigao-x64-windows-llvm-mingw, preset: release-tests}
     env:
       VCPKG_DOWNLOADS: ${{ github.workspace }}/build/vcpkg-downloads
       VCPKG_BINARY_CACHE: ${{ github.workspace }}/build/vcpkg-binary-cache
@@ -35,7 +35,6 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/build/ccache
       CCACHE_MAXSIZE: 512MiB
       CCACHE_COMPILERCHECK: content
-      CMAKE_BUILD_PARALLEL_LEVEL: 2
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,19 +75,21 @@ jobs:
           host-triplet: ${{ matrix.triplet }}
           token: ${{ github.token }}
 
+      - name: Install Slate
+        uses: qigao/salts-base/.github/actions/setup-slate@f136c90bb4c2057e9bc5d6a2415720cd674849d5
+        with:
+          version: "0.1.27"
+          rid: ${{ matrix.rid }}
+
       - name: Select native build inputs
         id: build-inputs
         shell: pwsh
-        env:
-          TOOLCHAIN: ${{ steps.vcpkg.outputs.toolchain_file }}
         run: |
-          "QUANTAPDF_CI_TOOLCHAIN_FILE=$env:TOOLCHAIN" >> $env:GITHUB_ENV
-          'QUANTAPDF_CI_TRIPLET=${{ matrix.triplet }}' >> $env:GITHUB_ENV
-          'QUANTAPDF_CI_SHARED=${{ matrix.shared }}' >> $env:GITHUB_ENV
           "runner-image=$env:ImageOS-$env:ImageVersion" >> $env:GITHUB_OUTPUT
-          if ($IsWindows) {
-            (Join-Path $env:GITHUB_WORKSPACE 'build/${{ matrix.preset }}') >> $env:GITHUB_PATH
-            (Join-Path $env:GITHUB_WORKSPACE 'vcpkg_installed/${{ matrix.triplet }}/bin') >> $env:GITHUB_PATH
+          $env:VCPKG_ROOT >> $env:GITHUB_PATH
+          if (-not $IsWindows) {
+            (Split-Path -Parent $env:LLVM_NATIVE_AR) >> $env:GITHUB_PATH
+            (Split-Path -Parent $env:LLVM_NATIVE_CC) >> $env:GITHUB_PATH
           }
 
       - name: Restore dependencies and source downloads
@@ -115,10 +116,11 @@ jobs:
           restore-keys: |
             ccache-${{ env.CCACHE_VERSION }}-${{ matrix.rid }}-${{ matrix.preset }}-${{ steps.dependencies.outputs.cache-primary-key }}-
 
-      - name: Configure native library and tests
-        run: |
-          ccache --zero-stats
-          cmake --preset ${{ matrix.preset }}
+      - name: Reset compiler cache statistics
+        run: ccache --zero-stats
+
+      - name: Restore pinned native libraries
+        run: slate exec restore
 
       # Preserve built dependencies even when a later project test fails.
       - name: Save dependencies and source downloads
@@ -132,7 +134,7 @@ jobs:
 
       - name: Build native library and tests
         id: build
-        run: cmake --build --preset ${{ matrix.preset }}
+        run: slate build --preset ${{ matrix.preset }}
 
       - name: Report compiler cache statistics
         if: always() && steps.build.outcome != '' && steps.build.outcome != 'skipped'
@@ -145,13 +147,27 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
 
-      - name: Run native CTest suite
-        run: ctest --preset ${{ matrix.preset }} --stop-on-failure
+      - name: Run native tests
+        run: slate test --preset ${{ matrix.preset }}
 
-      - name: Verify exact Windows DLL export ABI
+      - name: Verify Windows test DLL exports
         if: runner.os == 'Windows'
-        run: >-
-          cmake "-DQUANTAPDF_LLVM_READOBJ=llvm-readobj"
-          "-DQUANTAPDF_LIBRARY=build/${{ matrix.preset }}/libquantapdf.dll"
-          "-DQUANTAPDF_EXPORT_BASELINE=abi/quantapdf-v2.exports"
-          -P cmake/CheckQuantaPDFExports.cmake
+        run: slate exec check-exports -- build/slate-tests/bin/quantapdf.dll
+
+      - name: Build the release libraries without test hooks
+        if: matrix.preset == 'release-tests'
+        run: slate build --preset release
+
+      # Package the public SDK only. Installing every target would ship the
+      # private backend archive even in the Windows shared-library package.
+      - name: Stage the public SDK
+        if: matrix.preset == 'release-tests'
+        run: slate install --preset release --target quantapdf --components runtime,dev --prefix build/sdk
+
+      - name: Check SDK test data and notices
+        if: matrix.preset == 'release-tests'
+        run: slate exec check-sdk -- build/sdk
+
+      - name: Verify installed Windows DLL exports
+        if: runner.os == 'Windows'
+        run: slate exec check-exports -- build/sdk/bin/quantapdf.dll

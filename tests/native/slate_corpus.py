@@ -56,7 +56,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not args.case.endswith("_integrity") and args.binary is None:
         parser.error("a replay executable is required")
-    # Slate supports independent filters but has no CTest-style setup fixtures.
+    # Each case prepares its own inputs so a filtered run needs no prior test.
     with TemporaryDirectory(dir=Path.cwd(), prefix="corpus-") as directory:
         run = generated if args.case.startswith("corpus_") else external
         run(args.case, args.binary, Path(directory))

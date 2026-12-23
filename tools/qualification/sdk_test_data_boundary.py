@@ -1,23 +1,20 @@
 #!/usr/bin/env python3
 """Fail-closed, offline audit: licensed original-source PDFs remain test-only.
 
-Read a real CMake install_manifest.txt *after* installing the SDK. The
-manifest is the authoritative list of installed files, unlike the original
-source tree. The original TeXample PDF is licensed CC BY-SA 4.0 and must not
-be redistributed as an accidental SDK test fixture. This checker deliberately
-does not grant permissions or count source-pixel conformance.
+Inspect the staged SDK directory, including files absent from the package
+metadata. Check the original TeXample PDF by content even if it was renamed.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 from pathlib import Path
+import stat
 import sys
 
 SOURCE_SHA256 = "f691ff46e64353ad285a5ddf24c82b956de67b5a6b3ed7d244167a301f36a284"
 SOURCE_FILENAME = "texample.intersecting-rings-v1.pdf"
 SOURCE_BYTES = 1396
-MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_ENTRIES = 16384
 MAX_PDF_BYTES = 64 * 1024 * 1024
 REQUIRED_NOTICE = (
@@ -47,38 +44,52 @@ def _file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def check_install_manifest(manifest_path: Path) -> dict:
-    if manifest_path.is_symlink() or not manifest_path.is_file():
-        _reject("CMake install manifest missing or symlinked")
-    size = manifest_path.stat().st_size
-    if not 0 < size <= MAX_MANIFEST_BYTES:
-        _reject("CMake install manifest exceeds budget or is empty")
-    try:
-        entries = manifest_path.read_text(encoding="utf-8").splitlines()
-    except UnicodeError as exc:
-        _reject(f"invalid UTF-8 install manifest: {exc}")
-    if not 0 < len(entries) <= MAX_ENTRIES:
-        _reject("invalid installed file count")
+def _is_link(info) -> bool:
+    # Directory junctions also redirect traversal on Windows.
+    return stat.S_ISLNK(info.st_mode) or bool(
+        sys.platform == "win32" and info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
+
+def installed_files(prefix: Path):
+    # Bound both directory traversal and the set of case-insensitive path names.
+    pending = [prefix]
+    seen = set()
+    while pending:
+        directory = pending.pop()
+        for path in directory.iterdir():
+            if len(seen) >= MAX_ENTRIES:
+                _reject("installed tree exceeds the entry budget")
+            relative = path.relative_to(prefix).as_posix()
+            if any(ord(c) < 32 or ord(c) == 127 for c in relative):
+                _reject("control-bearing installed path")
+            normalized = relative.casefold()
+            if normalized in seen:
+                _reject("duplicate installed path: " + relative)
+            seen.add(normalized)
+            info = path.lstat()
+            if _is_link(info):
+                _reject("symlinked SDK entry: " + relative)
+            if stat.S_ISDIR(info.st_mode):
+                pending.append(path)
+            elif stat.S_ISREG(info.st_mode):
+                yield path, "/" + normalized, info.st_size
+            else:
+                _reject("unsupported SDK entry: " + relative)
+
+
+def check_install_tree(prefix: Path) -> dict:
+    if not prefix.is_dir() or _is_link(prefix.lstat()):
+        _reject("SDK prefix missing or symlinked")
     notice_path = None
     license_path = None
     scanned_pdfs = 0
-    seen = set()
-    for raw in entries:
-        if not raw or any(ord(c) < 32 or ord(c) == 127 for c in raw):
-            _reject("empty or control-bearing installed path")
-        path = Path(raw)
-        if not path.is_absolute():
-            _reject("CMake install manifest must list absolute paths")
-        normalized = raw.replace("\\", "/").casefold()
-        if normalized in seen:
-            _reject("duplicate installed path: " + raw)
-        seen.add(normalized)
-        if ("/tests/external_source_corpus/" in normalized or
-                "/external_source_corpus/" in normalized or
+    entries = 0
+    for path, normalized, size in installed_files(prefix):
+        entries += 1
+        if ("/external_source_corpus/" in normalized or
                 normalized.endswith("/" + SOURCE_FILENAME) or
                 normalized.endswith("/texample-cc-by-sa-4.0-notice.txt")):
-            _reject("test-only licensed original leaked into installed SDK: " + raw)
+            _reject("test-only licensed original leaked into installed SDK: " + str(path))
 
         if normalized.endswith("/quantapdf/third_party.md"):
             if notice_path is not None:
@@ -93,20 +104,15 @@ def check_install_manifest(manifest_path: Path) -> dict:
         # unmodified PDF to .dat/.bin must not bypass the source exclusion.
         # Hash only files with the exact known size to keep this bounded.
         if normalized.endswith(".pdf"):
-            if path.is_symlink() or not path.is_file():
-                _reject("unreadable installed PDF: " + raw)
-            if path.stat().st_size > MAX_PDF_BYTES:
-                _reject("installed PDF exceeds audit budget: " + raw)
+            if size > MAX_PDF_BYTES:
+                _reject("installed PDF exceeds audit budget: " + str(path))
             scanned_pdfs += 1
-        if path.is_file() and path.stat().st_size == SOURCE_BYTES:
+        if size == SOURCE_BYTES:
             if _file_sha256(path) == SOURCE_SHA256:
-                _reject("renamed original TeXample PDF installed in SDK: " + raw)
+                _reject("renamed original TeXample PDF installed in SDK: " + str(path))
 
     if notice_path is None or license_path is None:
         _reject("SDK lacks installed THIRD_PARTY.md or LICENSE")
-    if (notice_path.is_symlink() or not notice_path.is_file() or
-            license_path.is_symlink() or not license_path.is_file()):
-        _reject("installed legal notices absent or symlinked")
     if notice_path.stat().st_size > 256 * 1024:
         _reject("SDK third-party notice too large")
     try:
@@ -118,7 +124,7 @@ def check_install_manifest(manifest_path: Path) -> dict:
             _reject("installed license notice lacks attribution: " + phrase)
     return {
         "result": "test_only_pdf_excluded",
-        "installed_entries": len(entries),
+        "installed_entries": entries,
         "pdf_entries_checked": scanned_pdfs,
         "third_party_notice": "verified",
         "source_pdf_installed": False,
@@ -127,10 +133,10 @@ def check_install_manifest(manifest_path: Path) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--install-manifest", type=Path, required=True)
+    parser.add_argument("prefix", type=Path)
     args = parser.parse_args()
     try:
-        result = check_install_manifest(args.install_manifest)
+        result = check_install_tree(args.prefix)
     except (OSError, SDKDataBoundaryError) as exc:
         print("SDK source license boundary rejected: " + str(exc), file=sys.stderr)
         return 2

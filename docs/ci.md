@@ -1,73 +1,79 @@
 # Native LLVM CI
 
-The Native CI workflow builds and runs the in-tree native CTests on Linux
-Release, Linux ASan/UBSan, macOS ARM64 and Windows x64. Linux/macOS use the
-runner's Clang; Windows and all its dependency packages use LLVM-MinGW UCRT.
-The Windows job currently compares exports with `abi/quantapdf-v2.exports`
-using `llvm-readobj --coff-exports`. Under the [current plan](native-feature-plan.md),
-that historical filename is not an API/ABI compatibility promise. Update the
-intended export manifest with the current header when an API changes.
+[Native CI](../.github/workflows/ci.yml) uses Slate 0.1.27 for each job.
 
-`ci-native` and `ci-asan-ubsan` are separate from developer presets. The shared
-vcpkg toolchain chainloads the selected compiler, and both C and C++ project
-compilation use ccache. No Clang version checks or compiler smoke projects run.
+| Host | Preset | Compiler |
+| --- | --- | --- |
+| Linux x64 | `release-tests`, `asan-ubsan` | Clang |
+| macOS ARM64 | `release-tests` | Clang |
+| Windows x64 | `release-tests` | LLVM-MinGW UCRT |
 
-Cache layers follow SaltsCore's design:
-
-- vcpkg binary packages and source downloads are cached by OS, architecture,
-  exact triplet, shared overlay revision, runner image, Windows compiler release
-  and product manifest. vcpkg still validates package ABIs on restoration.
-- ccache uses compiler-content identity, a 512 MiB limit and independent entries
-  per platform/preset. Each source revision saves a new entry and restores the
-  most recent compatible entry. Cache statistics are reported after building.
-- Dependencies are saved after configure; compiler results are saved after a
-  successful build, even if a later runtime test fails. CMake build trees are
-  never restored as caches.
-
-The shared infrastructure is fixed at the curl-only revision that removed
-Mono/NuGet and replaced compiler downloads with curl. Native ccache archives
-also use curl and pinned SHA-256 values. Product cache misses build pinned
-sources into the local vcpkg files cache; they do not require every dependency
-ABI to have been published to GitHub Packages. No installer/consumer projects
-are built by CI. Runtime CTests, sanitizers and the real Windows export check
-remain the acceptance gates.
+The Linux sanitizer preset uses Debug with `-O1`, full debug information,
+frame pointers, ASan and nonrecovering UBSan. Each preset has its own build
+directory. All jobs build and test the full enabled graph.
 
 ## Slate builds
 
-The [Slate project](../slate.json) uses the same native code and
-[vcpkg manifest](../vcpkg.json) as CI. The [host toolchains](../slates/toolchains.json)
-select LLVM-MinGW on Windows and Clang on Linux and macOS.
-Run `slate exec restore` from the repository root with the pinned vcpkg
-executable on `PATH`. It installs the host triplet into `vcpkg_installed`
-and verifies qpdf 12.4.0 and the dependency notices.
+Use [the project](../slate.json) and [host toolchains](../slates/toolchains.json)
+with Slate, Ninja, ccache, Python 3 and the pinned vcpkg executable on `PATH`.
+The workflow pins the Slate setup action, LLVM setup and vcpkg cache revision.
+On Linux and macOS, add the directories containing Clang and `llvm-ar` to `PATH`.
 
-On Windows, `LLVM_MINGW_ROOT` points to the LLVM-MinGW installation.
-The vcpkg process also needs `VCPKG_OVERLAY_TRIPLETS` pointing to the
-shared triplets directory and the two toolchain settings exported by the
-Windows setup. Set `LLVM_MINGW_DEPENDENCY_TOOLCHAIN_FILE` to
-`qigao-toolchain.cmake` and `LLVM_MINGW_HOST_DEPENDENCY_TOOLCHAIN_FILE`
-to `qigao-host-toolchain.cmake` using absolute paths under that installation.
+On Windows, set `LLVM_MINGW_ROOT` to the LLVM-MinGW installation and put
+its `bin` on `PATH`. For vcpkg, use the shared `VCPKG_OVERLAY_TRIPLETS`
+directory and the `LLVM_MINGW_DEPENDENCY_TOOLCHAIN_FILE` and
+`LLVM_MINGW_HOST_DEPENDENCY_TOOLCHAIN_FILE` values exported by the Windows
+setup. These settings apply to dependency builds.
 
-Use `slate test --preset release-tests --list` to compare the enabled
-test names with `ctest --preset ci-native -N` on the same host. Update
-[the native test manifest](../tests/native/module.json) with the corresponding
-CTest entries when the suite changes. The installed CJK font test runs on
-Windows. Each filtered corpus case prepares and verifies its own inputs in a
-temporary directory so it can run independently. The Linux sanitizer preset
-is `asan-ubsan`. Release libraries, test builds and sanitizer builds have
-separate output directories.
+```sh
+slate exec restore
+slate build --preset release-tests
+slate test --preset release-tests
+```
 
-## Failure behavior and development direction
+`restore` installs the [manifest](../vcpkg.json) for the host triplet into
+`vcpkg_installed` and checks qpdf 12.4.0 and the dependency notices. For
+the Linux sanitizer job, use `--preset asan-ubsan` for both build and test.
 
-Fail fast or let it fail. Native command failures terminate their script;
-PowerShell scripts must propagate native exit failures as well as cmdlet
-exceptions. No catch-and-continue, alternate toolchain/backend, environment
-probe or compatibility path is part of CI. The caches accelerate the same
-pinned build rather than select a different implementation after an error.
+Register cases in [the native test manifest](../tests/native/module.json).
+Use `slate test --preset release-tests --list` to see the enabled cases.
+The installed CJK font test runs on Windows. Each filtered corpus case
+prepares and verifies its own inputs in a temporary directory.
 
-Debug/O1 ASan/UBSan, the existing runtime tests and current export verification
-remain real checks. Their test count and historical ABI contents are not frozen.
-A1 cleans up old script/API guard layers; A7 brings relevant SDK behavior tests
-and actual release artifacts into this same in-tree workflow. See
-[the feature plan](native-feature-plan.md) and
-[product verification](product-conformance.md).
+## SDK checks
+
+Each `release-tests` job also stages a separate release SDK without private
+test hooks. The SDK check inspects the installed files for test-only source
+data and verifies the project license and third-party attribution.
+
+```sh
+slate build --preset release
+slate install --preset release --target quantapdf --components runtime,dev --prefix build/sdk
+slate exec check-sdk -- build/sdk
+```
+
+Windows compares both DLLs with [the export manifest](../abi/quantapdf-v2.exports)
+using `llvm-readobj --coff-exports`. Update the manifest together with the
+public header when the intended exports change.
+
+```sh
+slate exec check-exports -- build/slate-tests/bin/quantapdf.dll
+slate exec check-exports -- build/sdk/bin/quantapdf.dll
+```
+
+## Caches and failures
+
+- vcpkg package and source caches use the OS, architecture, triplet, shared
+  overlay revision, runner image, Windows compiler release and product
+  manifests. vcpkg validates package ABIs and builds missing packages from
+  pinned sources. CI saves these caches after dependency restoration.
+- ccache uses compiler-content identity, a 512 MiB limit and separate keys
+  per platform and preset. CI reports cache statistics and saves compiler
+  results after a successful build, even if a later test fails. Build trees
+  stay local to each job.
+- External downloads use curl. The ccache setup checks pinned SHA-256 values.
+  A failed native command stops the current script. CI excludes toolchain
+  probes, standalone installer/consumer projects and alternate backends.
+
+See the [feature plan](native-feature-plan.md) and
+[product verification](product-conformance.md) for the remaining SDK work.

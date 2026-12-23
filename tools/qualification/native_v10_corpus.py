@@ -4,7 +4,7 @@
 These are generated test fixtures, not independently licensed external PDFs.
 No web access, PDFium, QPDF writer, fallback, or approximate raster oracle.
 Byte-level PDF authoring is TEST INPUT generation only; QuantaPDF remains
-sole content interpreter and raster producer in the consumer CTest.
+sole content interpreter and raster producer in the native replay test.
 """
 from __future__ import annotations
 

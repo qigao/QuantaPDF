@@ -184,7 +184,7 @@ int main(void)
     status=quantapdf_render_page(page,&bitmap);
     if(status!=QUANTAPDF_OK || bitmap==NULL)goto fail;
     /* Standalone installed C11 consumer checks real native 96/144-DPI
-     * device canvas through only exported API and CMake targets. */
+     * device canvas through the exported C API. */
     {
         const int dpis[2]={96,144};
         for(size_t k=0u;k<2u;++k) {

@@ -957,7 +957,7 @@ static int native_m2b2j_public_fractional(const std::string& filename)
 }
 
 /* M2a/M2b.1 independent whole-image oracle for eight ORIGINAL CID TTF +
- * RAW/Flate 2x2 Image XObject pages in separate bounded CTest modes,
+ * RAW/Flate 2x2 Image XObject pages in separate bounded test modes,
  * including the source-ordered three-paint opaque Fill profile.
  *
  * The Text reference is the already reviewed original Roboto-hello RGBA
@@ -4217,7 +4217,7 @@ int large_page_cases(const std::string& filename);
 
 int main(int argc,char **argv)
 {
-    // Each CTest invocation owns its input path, including parallel runs.
+    // Each test invocation owns its input path, including parallel runs.
     const std::string filename=std::string("native-public-")+
         (argc>1?argv[1]:"render")+".pdf";
     if(argc==2 && std::strcmp(argv[1],"--fractional-fill")==0)

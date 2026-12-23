@@ -38,61 +38,38 @@ PR is not part of the current library even when its own CI passes.
 
 ## Build and test
 
-Use the pinned dependency/compiler environment from
-[the workflow](.github/workflows/ci.yml) and [CI notes](docs/ci.md).
-Windows uses LLVM-MinGW; Linux/macOS use runner Clang. Both compiler and
-package/download caches reuse the same build inputs. External downloads use curl.
-
-### Slate
-
-Use Slate 0.1.27, Ninja, ccache, Python 3 and the pinned vcpkg executable
-on `PATH`. On Windows set `LLVM_MINGW_ROOT` in your environment or in
-`.env` as shown in [.env.example](.env.example). Keep the triplet overlay
-and dependency toolchains from [the native setup](docs/ci.md#slate-builds).
+QuantaPDF uses [Slate](slate.json) 0.1.27 for local builds and CI. Put Slate,
+Ninja, ccache, Python 3 and the pinned vcpkg executable on `PATH`. Follow the
+[native toolchain setup](docs/ci.md#slate-builds) for LLVM-MinGW on Windows
+or Clang on Linux and macOS. On Windows set `LLVM_MINGW_ROOT` in your
+environment or in `.env` as shown in [.env.example](.env.example).
 
 ```sh
 slate exec restore
 slate build --preset release-tests
 slate test --preset release-tests
-slate install --preset release --target quantapdf --components runtime,dev --prefix build/sdk
 ```
 
 `release-tests` is the default. For a focused run, use
-`slate test --filter native_content_edit`. The `release` preset builds the
-SDK without private test hooks. Slate consumers can import
-`build/sdk/share/slate/quantapdf/pkg.json` through `libraries` and depend on
-`quantapdf`.
-
-### CMake and CTest in CI
-
-```sh
-cmake --preset ci-native
-cmake --build --preset ci-native
-ctest --preset ci-native --stop-on-failure
-cmake --install build/ci-native --prefix stage/sdk
-```
-
-The sanitizer preset `ci-asan-ubsan` uses Debug with `-O1`, debug symbols,
-ASan/UBSan, nonrecovering UB and frame pointers. Native command failure ends
-execution; there are no compiler-version probes or installer/consumer test projects.
-
-At the 2026-11-03 baseline, top-level CMake registers `tests/native`.
-Its 69 tests are evidence for that commit, not proof that every old SDK test
-or every PDF feature has run. See [product verification](docs/product-conformance.md).
+`slate test --filter native_content_edit`. Linux CI also runs the
+`asan-ubsan` preset. See [product verification](docs/product-conformance.md)
+for coverage and remaining work.
 
 ## SDK
 
-The current header is [`quantapdf/quantapdf.h`](include/quantapdf/quantapdf.h).
-The current CMake entry is:
+Build the SDK without private test hooks and check the staged files.
 
-```cmake
-find_package(QuantaPDF CONFIG REQUIRED)
-target_link_libraries(my_application PRIVATE QuantaPDF::QuantaPDF)
+```sh
+slate install --preset release --target quantapdf --components runtime,dev --prefix build/sdk
+slate exec check-sdk -- build/sdk
 ```
 
-Use the header and library from the same build. Version numbers identify builds;
-they do not select a compatible older API. Existing versioned factories and
-record-size negotiation are cleanup work in A1, not a promise to keep them.
+Use [`quantapdf/quantapdf.h`](include/quantapdf/quantapdf.h) and the library
+from the same build. In a Slate project, add
+`build/sdk/share/slate/quantapdf/pkg.json` to `libraries` and `quantapdf`
+to the consuming target's `private.deps`. The SDK also includes
+`lib/pkgconfig/quantapdf.pc`. Version numbers identify builds and carry
+no compatibility guarantee.
 
 The [current SDK notes](docs/native-sdk.md) cover the interface and package.
 The [runtime cutover record](docs/native-runtime-cutover.md) preserves measured
