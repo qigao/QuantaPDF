@@ -3,6 +3,9 @@
 The native runtime uses pinned qpdf, zlib and JPEG codec packages.
 QuantaPDF renders pages with its own C11 rasterizer.
 
+On Windows the Slate SDK includes the LLVM-MinGW C++ and unwind libraries.
+The toolchain's notice is installed at `share/quantapdf/licenses/llvm/LICENSE.TXT`.
+
 ## qpdf
 
 - Version: `12.4.0`

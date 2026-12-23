@@ -1,0 +1,28 @@
+{
+  "include": ["../slates/providers.json", "../tests/native/module.json"],
+  "name": "quantapdf_backend",
+  "kind": "static",
+  "sources": {
+    "files": [
+      "backend/builtin_backend.c", "backend/qpdf_document.cpp", "backend/qpdf_edit_content.cpp",
+      "backend/qpdf_redact.cpp", "backend/qpdf_images.cpp", "backend/qpdf_image_stream.cpp",
+      "backend/qpdf_page_ir.cpp", "backend/qpdf_source_text.cpp", "backend/qpdf_graph.cpp",
+      "backend/qpdf_graph_write.cpp", "backend/qpdf_graph_replay.cpp", "backend/qpdf_graph_stream.cpp",
+      "backend/qpdf_text.cpp", "backend/qpdf_composer.cpp", "backend/composer_text_layout.cpp",
+      "backend/ttf_font.cpp", "backend/secure_random.cpp", "backend/jpeg_validator.c",
+      "backend/jpeg_encoder.cpp", "ir/ir.c", "resource/resource_registry.c", "validation/validation.c",
+      "validation/graph_validation.c", "graph/identity.c", "graph/graph.c", "graph/graph_query.c",
+      "graph/graph_extgstate.c", "graph/graph_page_geometry.c", "render/render_plan.c",
+      "render/ir_stroke_polyline_v1.c"
+    ]
+  },
+  "private": {"includeDirs": ["$root/include", "."], "deps": ["qpdf"]},
+  "variants": [
+    {
+      "when": {"os": "windows"},
+      "sources": {"files": ["backend/installed_cjk_font.cpp"]},
+      "private": {"libs": ["bcrypt", "gdi32"]}
+    },
+    {"when": {"os": "macos"}, "private": {"linkFlags": ["-framework", "Security"]}}
+  ]
+}

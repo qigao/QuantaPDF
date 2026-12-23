@@ -32,6 +32,31 @@ ABI to have been published to GitHub Packages. No installer/consumer projects
 are built by CI. Runtime CTests, sanitizers and the real Windows export check
 remain the acceptance gates.
 
+## Slate builds
+
+The [Slate project](../slate.json) uses the same native code and
+[vcpkg manifest](../vcpkg.json) as CI. The [host toolchains](../slates/toolchains.json)
+select LLVM-MinGW on Windows and Clang on Linux and macOS.
+Run `slate exec restore` from the repository root with the pinned vcpkg
+executable on `PATH`. It installs the host triplet into `vcpkg_installed`
+and verifies qpdf 12.4.0 and the dependency notices.
+
+On Windows, `LLVM_MINGW_ROOT` points to the LLVM-MinGW installation.
+The vcpkg process also needs `VCPKG_OVERLAY_TRIPLETS` pointing to the
+shared triplets directory and the two toolchain settings exported by the
+Windows setup. Set `LLVM_MINGW_DEPENDENCY_TOOLCHAIN_FILE` to
+`qigao-toolchain.cmake` and `LLVM_MINGW_HOST_DEPENDENCY_TOOLCHAIN_FILE`
+to `qigao-host-toolchain.cmake` using absolute paths under that installation.
+
+Use `slate test --preset release-tests --list` to compare the enabled
+test names with `ctest --preset ci-native -N` on the same host. Update
+[the native test manifest](../tests/native/module.json) with the corresponding
+CTest entries when the suite changes. The installed CJK font test runs on
+Windows. Each filtered corpus case prepares and verifies its own inputs in a
+temporary directory so it can run independently. The Linux sanitizer preset
+is `asan-ubsan`. Release libraries, test builds and sanitizer builds have
+separate output directories.
+
 ## Failure behavior and development direction
 
 Fail fast or let it fail. Native command failures terminate their script;

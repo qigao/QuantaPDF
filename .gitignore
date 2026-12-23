@@ -1,4 +1,5 @@
 /build/
+/.env
 /vcpkg_installed/
 /.vs/
 /.vscode/

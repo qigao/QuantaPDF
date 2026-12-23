@@ -1,0 +1,53 @@
+{
+  "env": ["LLVM_MINGW_ROOT"],
+  "platforms": {
+    "windows-x64": {
+      "os": "windows",
+      "arch": "x64",
+      "toolchains": [
+        {
+          "id": "llvm-mingw-x64",
+          "vcpkgRoot": "vcpkg_installed",
+          "vcpkgTriplet": "qigao-x64-windows-llvm-mingw"
+        }
+      ]
+    },
+    "linux-x64": {
+      "os": "linux",
+      "arch": "x64",
+      "toolchains": [{"id": "clang-linux", "vcpkgRoot": "vcpkg_installed", "vcpkgTriplet": "x64-linux"}]
+    },
+    "macos-x64": {
+      "os": "macos",
+      "arch": "x64",
+      "toolchains": [{"id": "apple-clang", "vcpkgRoot": "vcpkg_installed", "vcpkgTriplet": "x64-osx"}]
+    },
+    "macos-arm64": {
+      "os": "macos",
+      "arch": "arm64",
+      "toolchains": [{"id": "apple-clang", "vcpkgRoot": "vcpkg_installed", "vcpkgTriplet": "arm64-osx"}]
+    }
+  },
+  "toolchains": {
+    "llvm-mingw-x64": {
+      "driver": "llvm-mingw",
+      "cc": "${envPath:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang.exe",
+      "cxx": "${envPath:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang++.exe",
+      "ar": "${envPath:LLVM_MINGW_ROOT}/bin/llvm-ar.exe",
+      "ld": "${envPath:LLVM_MINGW_ROOT}/bin/x86_64-w64-mingw32-clang++.exe",
+      "launcher": "ccache",
+      "runtimeBins": [
+        "${envPath:LLVM_MINGW_ROOT}/bin/libc++.dll", "${envPath:LLVM_MINGW_ROOT}/bin/libunwind.dll"
+      ]
+    },
+    "clang-linux": {
+      "driver": "clang",
+      "cc": "clang",
+      "cxx": "clang++",
+      "ar": "llvm-ar",
+      "ld": "clang++",
+      "launcher": "ccache"
+    },
+    "apple-clang": {"driver": "clang", "cc": "clang", "cxx": "clang++", "ar": "ar", "ld": "clang++", "launcher": "ccache"}
+  }
+}

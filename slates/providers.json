@@ -1,0 +1,21 @@
+{
+  "targets": {
+    "qpdf": {
+      "provider": {"root": "$vcpkg"},
+      "public": {"requiredIncludeDirs": ["include"]},
+      "variants": [
+        {
+          "when": {"os": "windows"},
+          "public": {
+            "libs": ["$vcpkgConfig/lib/libqpdf.a", "$vcpkgConfig/lib/libjpeg.dll.a", "$vcpkgConfig/lib/libz.dll.a"]
+          },
+          "runtimeBins": ["$vcpkgConfig/bin/qpdf30.dll", "$vcpkgConfig/bin/libjpeg-62.dll", "$vcpkgConfig/bin/libz.dll"]
+        },
+        {
+          "when": {"os": ["linux", "macos"]},
+          "public": {"libs": ["$vcpkgConfig/lib/libqpdf.a", "$vcpkgConfig/lib/libjpeg.a", "$vcpkgConfig/lib/libz.a"]}
+        }
+      ]
+    }
+  }
+}

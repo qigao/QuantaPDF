@@ -43,7 +43,27 @@ Use the pinned dependency/compiler environment from
 Windows uses LLVM-MinGW; Linux/macOS use runner Clang. Both compiler and
 package/download caches reuse the same build inputs. External downloads use curl.
 
-With that environment configured:
+### Slate
+
+Use Slate 0.1.27, Ninja, ccache, Python 3 and the pinned vcpkg executable
+on `PATH`. On Windows set `LLVM_MINGW_ROOT` in your environment or in
+`.env` as shown in [.env.example](.env.example). Keep the triplet overlay
+and dependency toolchains from [the native setup](docs/ci.md#slate-builds).
+
+```sh
+slate exec restore
+slate build --preset release-tests
+slate test --preset release-tests
+slate install --preset release --target quantapdf --components runtime,dev --prefix build/sdk
+```
+
+`release-tests` is the default. For a focused run, use
+`slate test --filter native_content_edit`. The `release` preset builds the
+SDK without private test hooks. Slate consumers can import
+`build/sdk/share/slate/quantapdf/pkg.json` through `libraries` and depend on
+`quantapdf`.
+
+### CMake and CTest in CI
 
 ```sh
 cmake --preset ci-native
@@ -52,7 +72,7 @@ ctest --preset ci-native --stop-on-failure
 cmake --install build/ci-native --prefix stage/sdk
 ```
 
-The sanitizer preset is `ci-asan-ubsan`: Debug with `-O1`, debug symbols,
+The sanitizer preset `ci-asan-ubsan` uses Debug with `-O1`, debug symbols,
 ASan/UBSan, nonrecovering UB and frame pointers. Native command failure ends
 execution; there are no compiler-version probes or installer/consumer test projects.
 

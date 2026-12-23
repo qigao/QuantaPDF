@@ -1,0 +1,46 @@
+{
+  "name": "quantapdf",
+  "kind": "shared",
+  "when": {"os": "windows", "native": true},
+  "sources": {
+    "files": [
+      "core/bitmap.c", "core/context.c", "core/input_file.c", "core/memory.c", "core/output.c",
+      "core/output_lifetime.c", "core/output_file.c", "core/status.c", "document/document.c",
+      "document/document_graph.c", "document/page_content_ir.c", "document/page_composer_ir.c",
+      "document/page.c", "document/pdf_crop.c", "document/pdf_edit.c", "document/pdf_edit_annotations.c",
+      "document/pdf_edit_forms.c", "document/pdf_export.c", "document/pdf_flatten.c",
+      "document/pdf_image_recompression.c", "document/pdf_merge.c", "document/pdf_metadata.c",
+      "document/pdf_poster.c", "document/pdf_range.c", "document/pdf_rewrite.c",
+      "document/pdf_security.c", "document/pdf_security_rewrite.c", "document/pdf_trim.c",
+      "document/render.c", "document/page_native_ir.c", "snapshot/snapshot_owner.c",
+      "snapshot/image_bitmap.c", "snapshot/images.c", "snapshot/links.c", "snapshot/pdf_annotations.c",
+      "snapshot/pdf_form.c", "snapshot/pdf_outline.c", "snapshot/search.c", "snapshot/structured_text.c",
+      "snapshot/text.c", "composer/barcode.c", "composer/composer.c", "composer/composer_font.c",
+      "composer/composer_navigation.c", "composer/svg.cpp", "ir/pdf_content_ir.c",
+      "ir/pdf_graphics_state.c", "ir/pdf_path_lowering.c", "render/native_device_plan.c",
+      "render/ir_raster.c", "render/ir_raster_v1.c", "render/ir_stroke_v0.c", "render/ir_clip_v0.c",
+      "render/ir_clip_intersection_v1.c", "render/ir_clip_path_v2.c", "render/ir_scoped_operations_v0.c",
+      "render/ir_clip_dag_v3.c", "render/ir_scoped_operations_v1.c", "core/context_lifetime.c",
+      "render/native_device_ir_v1.c", "backend/builtin_native_page.c", "backend/builtin_native_bitmap.c",
+      "render/ir_raster_scoped_mixed_v5.c", "render/ir_raster_image_clip_v1.c",
+      "render/ir_raster_image_v1.c", "render/native_backend_rgb_v1.c"
+    ]
+  },
+  "public": {"includeDirs": ["$root/include"], "defines": {"QUANTAPDF_SHARED": null}},
+  "private": {"includeDirs": ["."], "deps": ["quantapdf_backend"], "defines": {"QUANTAPDF_BUILDING_LIBRARY": null}},
+  "variants": [{"when": {"feature": "testing"}, "private": {"defines": {"QUANTAPDF_TESTING": "1"}}}],
+  "install": {
+    "packageDeps": true,
+    "headers": [{"from": "$root/include", "to": "include"}],
+    "assets": [
+      {"from": "${envPath:LLVM_MINGW_ROOT}/LICENSE.TXT", "to": "share/quantapdf/licenses/llvm"},
+      {"from": "$vcpkg/share/qpdf/copyright", "to": "share/quantapdf/licenses/qpdf"},
+      {"from": "$vcpkg/share/libjpeg-turbo/copyright", "to": "share/quantapdf/licenses/libjpeg-turbo"},
+      {"from": "$vcpkg/share/zlib/copyright", "to": "share/quantapdf/licenses/zlib"},
+      {"from": "$root/docs/native-sdk.md", "to": "share/quantapdf/docs"},
+      {"from": "$root/LICENSE", "to": "share/quantapdf"},
+      {"from": "$root/THIRD_PARTY.md", "to": "share/quantapdf"}
+    ]
+  },
+  "options": {"symbolVisibility": "hidden"}
+}

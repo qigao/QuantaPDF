@@ -1,0 +1,44 @@
+{
+  "version": "2.34.0",
+  "include": ["slates/toolchains.json"],
+  "defaultPreset": "release-tests",
+  "modules": ["src"],
+  "libraries": ["src/${host:rid}.json"],
+  "tools": {
+    "python": {"program": "python3", "variants": [{"when": {"os": "windows"}, "program": "python"}]},
+    "restore": {
+      "description": "Install the pinned native vcpkg dependencies for the host",
+      "tool": "python",
+      "args": ["$root/slates/restore.py", "${host:rid}"]
+    }
+  },
+  "styles": {"strict": {"options": {"warnings": "strict", "werror": true}, "flags": ["-Wpedantic"]}},
+  "presets": {
+    "base": {
+      "hidden": true,
+      "cStd": "gnu11",
+      "cxxStd": "gnu++20",
+      "styles": ["strict"],
+      "compilePoolDepth": 4,
+      "linkPoolDepth": 2
+    },
+    "release": {
+      "inherits": "base",
+      "config": "release",
+      "buildDir": "build/slate-release",
+      "tests": false,
+      "options": {"optimization": "speed", "debugInfo": "none"},
+      "defines": {"NDEBUG": null}
+    },
+    "release-tests": {"inherits": "release", "buildDir": "build/slate-tests", "features": ["testing"], "tests": true},
+    "asan-ubsan": {
+      "inherits": "base",
+      "buildDir": "build/slate-asan",
+      "config": "debug",
+      "features": ["testing"],
+      "tests": true,
+      "options": {"sanitizers": "address,undefined", "debugInfo": "full"},
+      "flags": ["-O1", "-fno-omit-frame-pointer", "-fno-sanitize-recover=undefined"]
+    }
+  }
+}

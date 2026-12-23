@@ -1,0 +1,1422 @@
+{
+  "targets": {
+    "quantapdf_native_public_render": {
+      "kind": "executable",
+      "testOnly": true,
+      "sources": {
+        "files": [
+          "test_public_native_render.cpp", "test_native_form_xobjects.cpp",
+          "test_native_affine_text.cpp", "test_native_inline_images.cpp", "test_native_font_mapping.cpp",
+          "test_native_content_edit.cpp"
+        ]
+      },
+      "private": {
+        "includeDirs": ["$root/include", "$root/src"],
+        "defines": {"QUANTAPDF_TESTING": "1"},
+        "deps": ["quantapdf_backend", "quantapdf", "qpdf"]
+      }
+    },
+    "quantapdf_native_source_stage_oom": {
+      "kind": "executable",
+      "testOnly": true,
+      "sources": {
+        "files": [
+          "test_native_source_stage_oom.cpp", "../../src/backend/jpeg_validator.c",
+          "../../src/backend/qpdf_image_stream.cpp", "../../src/backend/qpdf_page_ir.cpp",
+          "../../src/backend/qpdf_source_text.cpp", "../../src/ir/ir.c",
+          "../../src/resource/resource_registry.c", "../../src/render/native_device_ir_v1.c",
+          "../../src/render/ir_raster_v1.c", "../../src/render/ir_stroke_polyline_v1.c",
+          "../../src/render/ir_raster.c", "../../src/render/native_device_plan.c",
+          "../../src/render/ir_raster_scoped_mixed_v5.c", "../../src/render/ir_raster_image_clip_v1.c",
+          "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {
+        "includeDirs": ["$root/include", "$root/src"],
+        "defines": {"QUANTAPDF_NATIVE_SOURCE_STAGE_OOM_TEST": "1", "QUANTAPDF_TESTING": "1"},
+        "deps": ["quantapdf_backend", "quantapdf", "qpdf"]
+      }
+    },
+    "quantapdf_native_v10_corpus_replay": {
+      "kind": "executable",
+      "testOnly": true,
+      "sources": {"files": ["test_native_v10_corpus_replay.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf"]}
+    },
+    "quantapdf_native_v10_external_replay": {
+      "kind": "executable",
+      "testOnly": true,
+      "sources": {"files": ["test_native_v10_external_replay.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf"]}
+    },
+    "quantapdf_native_v10_external_remaining": {
+      "kind": "executable",
+      "testOnly": true,
+      "sources": {"files": ["test_native_v10_external_remaining.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf"]}
+    },
+    "quantapdf_native_v10_opaque_gs": {
+      "kind": "executable",
+      "testOnly": true,
+      "sources": {
+        "files": [
+          "test_native_v10_opaque_gs.cpp", "../../src/backend/qpdf_page_ir.cpp", "../../src/ir/ir.c",
+          "../../src/resource/resource_registry.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf_backend", "quantapdf", "qpdf"]}
+    },
+    "quantapdf_native_v10_external_clip_stroke": {
+      "kind": "executable",
+      "testOnly": true,
+      "sources": {"files": ["test_native_v10_external_clip_stroke.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]}
+    }
+  },
+  "tests": {
+    "quantapdf_native_device_plan": {
+      "sources": {"files": ["../test_native_device_plan.c", "../../src/render/native_device_plan.c"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf_native_clip_dag": {
+      "sources": {
+        "files": [
+          "../test_ir_clip_dag_v3.c", "../../src/render/native_device_plan.c",
+          "../../src/render/ir_clip_dag_v3.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf_native_scoped_mixed": {
+      "sources": {
+        "files": [
+          "../test_ir_raster_scoped_mixed_v5.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c", "../../src/render/ir_raster_scoped_mixed_v5.c",
+          "../../src/render/ir_raster_image_clip_v1.c", "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf_native_device_ir": {
+      "sources": {
+        "files": [
+          "../test_native_device_ir_v1.c", "../../src/render/native_device_ir_v1.c",
+          "../../src/render/ir_raster_v1.c", "../../src/render/ir_stroke_polyline_v1.c",
+          "../../src/render/ir_raster.c", "../../src/render/native_device_plan.c",
+          "../../src/render/ir_raster_scoped_mixed_v5.c", "../../src/render/ir_raster_image_clip_v1.c",
+          "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf_native_stroke_polyline": {
+      "sources": {
+        "files": [
+          "../test_ir_stroke_polyline_v1.c", "../../src/render/ir_scoped_operations_v1.c",
+          "../../src/render/ir_clip_dag_v3.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf_native_rgb": {
+      "sources": {"files": ["../test_native_backend_rgb_v1.c", "../../src/render/native_backend_rgb_v1.c"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf_native_raw_images": {
+      "sources": {
+        "files": [
+          "../test_ir_raster_image_v1.c", "../../src/render/ir_raster_image_v1.c",
+          "../../src/render/ir_raster.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf_native_backend_foundation": {
+      "sources": {"files": ["../test_backend_foundation.c", "../backend_dispatch_test.c"]},
+      "private": {
+        "includeDirs": ["$root/include", "$root/src"],
+        "defines": {
+          "ONE_PAGE_PDF": "\"$root/tests/fixtures/one-page.pdf\"",
+          "POSTER_BASIC_PDF": "\"$root/tests/fixtures/poster-basic.pdf\"",
+          "QUANTAPDF_TESTING": "1"
+        },
+        "deps": ["quantapdf_backend", "quantapdf", "qpdf"]
+      },
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf.native_opened_document": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--opened-document"],
+      "timeout": 45,
+      "labels": ["conformance", "document", "native", "public-api"]
+    },
+    "quantapdf.native_content_streams": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--content-streams"],
+      "timeout": 45,
+      "labels": ["conformance", "content-streams", "native", "public-api"]
+    },
+    "quantapdf.native_composer_state": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--composer-state"],
+      "timeout": 45,
+      "labels": ["composer", "conformance", "current-api", "native", "public-api"]
+    },
+    "quantapdf.native_content_edit": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--content-edit"],
+      "timeout": 45,
+      "labels": ["conformance", "current-api", "edit", "native", "public-api"]
+    },
+    "quantapdf.native_composer_geometry": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--composer-geometry"],
+      "timeout": 45,
+      "labels": ["composer", "conformance", "current-api", "native", "public-api"]
+    },
+    "quantapdf.native_fractional_fill": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--fractional-fill"],
+      "timeout": 45,
+      "labels": ["conformance", "fractional-path", "native", "public-api"]
+    },
+    "quantapdf.native_fractional_clip": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--fractional-clip"],
+      "timeout": 45,
+      "labels": ["conformance", "fractional-path", "native", "public-api"]
+    },
+    "quantapdf.native_text_paths": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--text-paths"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text-path"]
+    },
+    "quantapdf.native_text_paths_cubic": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--text-paths-cubic"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text-path"]
+    },
+    "quantapdf.native_text_paths_v": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--text-paths-v"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text-path"]
+    },
+    "quantapdf.native_text_paths_y": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--text-paths-y"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text-path"]
+    },
+    "quantapdf.native_text_paths_continued": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--text-paths-continued"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text-path"]
+    },
+    "quantapdf.native_text_path_empty": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--text-path-empty"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text-path"]
+    },
+    "quantapdf.native_text_path_state": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--text-path-state"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text-path"]
+    },
+    "quantapdf.native_empty_subpaths": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--empty-subpaths"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "path-state", "public-api"]
+    },
+    "quantapdf.native_close_current_point": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--close-current-point"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "path-state", "public-api"]
+    },
+    "quantapdf.native_continued_subpaths": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--continued-subpaths"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "path-state", "public-api"]
+    },
+    "quantapdf.native_clip_paths": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--clip-paths"],
+      "timeout": 45,
+      "labels": ["clip-paths", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_path_boundaries": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--path-boundaries"],
+      "timeout": 45,
+      "labels": ["conformance", "coordinate-boundaries", "native", "public-api"]
+    },
+    "quantapdf.native_parity_stress": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--parity-stress"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "parity-lifetime", "public-api"]
+    },
+    "quantapdf.native_multi_contour_three": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--multi-contour-three"],
+      "timeout": 45,
+      "labels": ["conformance", "multi-contour", "native", "public-api"]
+    },
+    "quantapdf.native_multi_contour_many": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--multi-contour-many"],
+      "timeout": 45,
+      "labels": ["conformance", "multi-contour", "native", "public-api"]
+    },
+    "quantapdf.native_multi_contour_fill": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--multi-contour"],
+      "timeout": 45,
+      "labels": ["conformance", "multi-contour", "native", "public-api"]
+    },
+    "quantapdf.native_path_commands": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--path-commands"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "path-commands", "public-api"]
+    },
+    "quantapdf.native_scene_parity": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--scene-parity"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "ordered-scene", "public-api"]
+    },
+    "quantapdf.native_composer_image": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--composer-image"],
+      "timeout": 45,
+      "labels": ["composer", "conformance", "current-api", "native", "public-api"]
+    },
+    "quantapdf.native_ordered_clip": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--ordered-clip"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "ordered-clip", "public-api"]
+    },
+    "quantapdf.native_deferred_clip": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--deferred-clip"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "ordered-clip", "public-api", "text-path"]
+    },
+    "quantapdf.native_deferred_clip_storage": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--deferred-clip-storage"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "ordered-clip", "public-api", "text-path"]
+    },
+    "quantapdf.native_clip-graphs": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--clip-graphs"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_clip-graphs-curves": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--clip-graphs-curves"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_clip-graphs-storage": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--clip-graphs-storage"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_clip-graphs-wide": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--clip-graphs-wide"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_clip-originals": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--clip-originals"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_integer-dpi-low": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--integer-dpi-low"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_integer-dpi-high": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--integer-dpi-high"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_fractional-text-page": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--fractional-text-page"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_crop-text-page": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--crop-text-page"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_page-text-transform": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--page-text-transform"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_page-text-unit": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--page-text-unit"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_page-text-curves": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--page-text-curves"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_decimal-text-page": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--decimal-text-page"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_decimal-literal": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--decimal-literal"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_image-affine-1": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--image-affine-1"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_image-affine-2": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--image-affine-2"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_image-affine-3": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--image-affine-3"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_image-affine-4": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--image-affine-4"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_fractional-dpi-page": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--fractional-dpi-page"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_fractional-dpi-image": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--fractional-dpi-image"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_fractional-dpi-boundaries": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--fractional-dpi-boundaries"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_fractional-dpi-curves": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--fractional-dpi-curves"],
+      "timeout": 45,
+      "labels": ["clip-graph", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_jpeg_images": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--jpeg-images"],
+      "timeout": 45,
+      "labels": ["conformance", "jpeg", "native", "public-api"]
+    },
+    "quantapdf.native_image_interpolation": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--image-interpolation"],
+      "timeout": 45,
+      "labels": ["conformance", "image", "native", "public-api"]
+    },
+    "quantapdf.native_image_depth": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--image-depth"],
+      "timeout": 45,
+      "labels": ["conformance", "image", "native", "public-api"]
+    },
+    "quantapdf.native_ordered_scene": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--ordered-scene"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "ordered-scene", "public-api"]
+    },
+    "quantapdf.native_ordered_text": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--ordered-text"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "ordered-text", "public-api"]
+    },
+    "quantapdf.native_ordered_paints": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--ordered-paints"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "ordered-paints", "public-api"]
+    },
+    "quantapdf.native_graphics_state": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--graphics-state"],
+      "timeout": 45,
+      "labels": ["conformance", "graphics-state", "native", "public-api"]
+    },
+    "quantapdf.native_form_xobjects": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--form-xobjects"],
+      "timeout": 45,
+      "labels": ["conformance", "form", "native", "public-api"]
+    },
+    "quantapdf.native_inline_images": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--inline-images"],
+      "timeout": 45,
+      "labels": ["conformance", "image", "native", "public-api"]
+    },
+    "quantapdf.native_public_render": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api"]
+    },
+    "quantapdf.native_public_ttf": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--public-ttf"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api"]
+    },
+    "quantapdf.native_affine_text": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--affine-text"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text"]
+    },
+    "quantapdf.native_text_modes": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--text-modes"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text"]
+    },
+    "quantapdf.native_cjk": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--cjk"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text"]
+    },
+    "quantapdf.native_usecmap": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--usecmap"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text"]
+    },
+    "quantapdf.native_gb1": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--gb1"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text"]
+    },
+    "quantapdf.native_cjk_collections": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--cjk-collections"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text"]
+    },
+    "quantapdf.native_installed_cjk": {
+      "when": {"os": "windows"},
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--installed-cjk"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text"]
+    },
+    "quantapdf.native_large_page": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--large-page"],
+      "timeout": 45,
+      "labels": ["conformance", "geometry", "native", "public-api", "text"]
+    },
+    "quantapdf.native_winansi_ttf": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--winansi-ttf"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text"]
+    },
+    "quantapdf.native_symbol_ttf": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--symbol-ttf"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text"]
+    },
+    "quantapdf.native_glyph_names": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--glyph-names"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api", "text"]
+    },
+    "quantapdf.native_public_m2a": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--public-m2a"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api"]
+    },
+    "quantapdf.native_public_userunit7": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--public-userunit7"],
+      "timeout": 45,
+      "labels": ["conformance", "native", "public-api"]
+    },
+    "quantapdf.native_m2b1_public_negatives": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--m2b1-negatives"],
+      "timeout": 45,
+      "labels": ["conformance", "m2b1", "native", "public-api"]
+    },
+    "quantapdf.native_m2b1_flate": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--m2b1-flate"],
+      "timeout": 45,
+      "labels": ["conformance", "m2b1", "native", "public-api"]
+    },
+    "quantapdf.native_m2b1_raw": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--m2b1-raw"],
+      "timeout": 45,
+      "labels": ["conformance", "m2b1", "native", "public-api"]
+    },
+    "quantapdf.native_m2b2c_aligned": {
+      "program": "${artifact:quantapdf_native_public_render}",
+      "args": ["--m2b2c-aligned"],
+      "timeout": 45,
+      "labels": ["conformance", "m2b2c", "native", "public-api"]
+    },
+    "quantapdf.native_userunit_oom": {
+      "sources": {"files": ["test_native_userunit_oom.cpp"]},
+      "private": {
+        "includeDirs": ["$root/include", "$root/src"],
+        "defines": {"QUANTAPDF_TESTING": "1"},
+        "deps": ["quantapdf", "qpdf"]
+      },
+      "timeout": 30,
+      "labels": ["conformance", "native", "oom", "private-test-hook"]
+    },
+    "quantapdf.native_source_stage_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": [
+        "$root/tests/external_source_corpus/documents/yworks.clippath-cliprule-v1.pdf",
+        "$root/tests/external_source_corpus/documents/texample.intersecting-rings-v1.pdf"
+      ],
+      "timeout": 40,
+      "labels": ["conformance", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_fractional_fill_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--fractional-fill"],
+      "timeout": 40,
+      "labels": ["conformance", "fractional-path", "native", "oom", "source"]
+    },
+    "quantapdf.native_fractional_clip_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--fractional-clip"],
+      "timeout": 40,
+      "labels": ["conformance", "fractional-path", "native", "oom", "source"]
+    },
+    "quantapdf.native_text_paths_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--text-paths"],
+      "timeout": 40,
+      "labels": ["conformance", "native", "oom", "source", "text-path"]
+    },
+    "quantapdf.native_text_path_state_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--text-path-state"],
+      "timeout": 40,
+      "labels": ["conformance", "native", "oom", "source", "text-path"]
+    },
+    "quantapdf.native_path_state_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--path-state"],
+      "timeout": 40,
+      "labels": ["conformance", "native", "oom", "path-state", "source-staging"]
+    },
+    "quantapdf.native_clip_paths_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--clip-paths"],
+      "timeout": 40,
+      "labels": ["clip-paths", "conformance", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_path_boundaries_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--path-boundaries"],
+      "timeout": 40,
+      "labels": ["conformance", "coordinate-boundaries", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_multi_contour_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--multi-contour"],
+      "timeout": 40,
+      "labels": ["conformance", "multi-contour", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_path_commands_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--path-commands"],
+      "timeout": 40,
+      "labels": ["conformance", "native", "oom", "path-commands", "source-staging"]
+    },
+    "quantapdf.native_ordered_clip_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--ordered-clip"],
+      "timeout": 40,
+      "labels": ["conformance", "native", "ordered-clip", "source-staging"]
+    },
+    "quantapdf.native_deferred_clip_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--deferred-clip"],
+      "timeout": 40,
+      "labels": ["conformance", "native", "oom", "ordered-clip", "source-staging", "text-path"]
+    },
+    "quantapdf.native_clip_graphs_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--clip-graphs"],
+      "timeout": 40,
+      "labels": ["clip-graph", "conformance", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_clip_graphs_wide_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--clip-graphs-wide"],
+      "timeout": 40,
+      "labels": ["clip-graph", "conformance", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_integer_dpi_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--integer-dpi"],
+      "timeout": 40,
+      "labels": ["conformance", "integer-dpi", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_fractional_text_page_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--fractional-text-page"],
+      "timeout": 40,
+      "labels": ["conformance", "fractional-page", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_crop_text_page_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--crop-text-page"],
+      "timeout": 40,
+      "labels": ["conformance", "crop-text", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_page_text_transform_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--page-text-transform"],
+      "timeout": 40,
+      "labels": ["conformance", "native", "oom", "page-transform", "source-staging", "text"]
+    },
+    "quantapdf.native_decimal_text_page_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--decimal-text-page"],
+      "timeout": 40,
+      "labels": ["conformance", "decimal-page", "native", "oom", "source-staging", "text"]
+    },
+    "quantapdf.native_image_affine_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--image-affine"],
+      "timeout": 40,
+      "labels": ["conformance", "image-affine", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_fractional_dpi_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--fractional-dpi"],
+      "timeout": 40,
+      "labels": ["conformance", "fractional-dpi", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_jpeg_images_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--jpeg-images"],
+      "timeout": 40,
+      "labels": ["conformance", "jpeg", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_image_depth_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--image-depth"],
+      "timeout": 40,
+      "labels": ["conformance", "image", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_ordered_scene_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--ordered-scene"],
+      "timeout": 40,
+      "labels": ["conformance", "native", "ordered-scene", "source-staging"]
+    },
+    "quantapdf.native_ordered_text_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--ordered-text"],
+      "timeout": 40,
+      "labels": ["conformance", "native", "oom", "ordered-text", "source-staging"]
+    },
+    "quantapdf.native_ordered_paints_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--ordered-paints"],
+      "timeout": 40,
+      "labels": ["conformance", "native", "oom", "ordered-paints", "source-staging"]
+    },
+    "quantapdf.native_graphics_state_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--graphics-state"],
+      "timeout": 40,
+      "labels": ["conformance", "graphics-state", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_form_xobjects_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--form-xobjects"],
+      "timeout": 40,
+      "labels": ["conformance", "form", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_inline_images_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--inline-images"],
+      "timeout": 45,
+      "labels": ["conformance", "image", "native", "oom"]
+    },
+    "quantapdf.native_text_modes_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--text-modes"],
+      "timeout": 40,
+      "labels": ["conformance", "native", "oom", "source-staging", "text"]
+    },
+    "quantapdf.native_cjk_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--cjk"],
+      "timeout": 40,
+      "labels": ["conformance", "native", "oom", "source-staging", "text"]
+    },
+    "quantapdf.native_content_stream_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--content-streams"],
+      "timeout": 40,
+      "labels": ["conformance", "content-streams", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_source_m2a_oom": {
+      "program": "${artifact:quantapdf_native_source_stage_oom}",
+      "args": ["--m2a"],
+      "timeout": 40,
+      "labels": ["conformance", "m2a", "native", "oom", "source-staging"]
+    },
+    "quantapdf.native_unpainted_n": {
+      "sources": {"files": ["test_native_unpainted_n.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 35,
+      "labels": ["conformance", "native", "path", "public-api"]
+    },
+    "quantapdf.native_signed_re": {
+      "sources": {"files": ["test_native_signed_re.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 45,
+      "labels": ["conformance", "native", "path", "public-api"]
+    },
+    "quantapdf.native_stroke_state": {
+      "sources": {"files": ["test_native_stroke_state.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 45,
+      "labels": ["conformance", "graphics-state", "native", "public-api"]
+    },
+    "quantapdf.native_miter_dash": {
+      "sources": {"files": ["test_native_miter_dash.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 45,
+      "labels": ["conformance", "graphics-state", "native", "public-api"]
+    },
+    "quantapdf.native_stroke_color": {
+      "sources": {"files": ["test_native_stroke_color.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 45,
+      "labels": ["conformance", "graphics-state", "native", "public-api"]
+    },
+    "quantapdf.native_integrated_v10": {
+      "sources": {"files": ["test_native_integrated_v10.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 45,
+      "labels": ["conformance", "integration", "native", "public-api"]
+    },
+    "quantapdf.native_cubic_fill": {
+      "sources": {"files": ["test_native_cubic_fill.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 45,
+      "labels": ["conformance", "cubic-fill", "native", "public-api"]
+    },
+    "quantapdf.native_curved_clip": {
+      "sources": {"files": ["test_native_curved_clip.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 60,
+      "labels": ["conformance", "curved-clip", "native", "public-api"]
+    },
+    "quantapdf_native_two_owned_clip_v5": {
+      "sources": {
+        "files": [
+          "test_native_two_owned_clip_v5.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c", "../../src/render/ir_raster_scoped_mixed_v5.c",
+          "../../src/render/ir_raster_image_clip_v1.c", "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf_native_two_clip_device": {
+      "sources": {
+        "files": [
+          "test_native_two_clip_device.c", "../../src/render/native_device_ir_v1.c",
+          "../../src/render/ir_raster_v1.c", "../../src/render/ir_stroke_polyline_v1.c",
+          "../../src/render/ir_raster.c", "../../src/render/native_device_plan.c",
+          "../../src/render/ir_raster_scoped_mixed_v5.c", "../../src/render/ir_raster_image_clip_v1.c",
+          "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf.native_two_curved_source": {
+      "sources": {"files": ["test_native_two_curved_source.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 60,
+      "labels": ["conformance", "native", "public-api", "two-clip"]
+    },
+    "quantapdf.native_two_clip_source_oom": {
+      "sources": {
+        "files": [
+          "test_native_two_clip_source_oom.cpp", "../../src/backend/qpdf_page_ir.cpp",
+          "../../src/ir/ir.c", "../../src/resource/resource_registry.c",
+          "../../src/render/native_device_ir_v1.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c", "../../src/render/ir_raster_scoped_mixed_v5.c",
+          "../../src/render/ir_raster_image_clip_v1.c", "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {
+        "includeDirs": ["$root/include", "$root/src"],
+        "defines": {"QUANTAPDF_NATIVE_SOURCE_STAGE_OOM_TEST": "1"},
+        "deps": ["quantapdf_backend", "quantapdf", "qpdf"]
+      },
+      "timeout": 60,
+      "labels": ["conformance", "native", "oom", "source", "two-clip"]
+    },
+    "quantapdf_native_clipped_path_device": {
+      "sources": {
+        "files": [
+          "test_native_clipped_path_device.c", "../../src/render/native_device_ir_v1.c",
+          "../../src/render/ir_raster_v1.c", "../../src/render/ir_stroke_polyline_v1.c",
+          "../../src/render/ir_raster.c", "../../src/render/native_device_plan.c",
+          "../../src/render/ir_raster_scoped_mixed_v5.c", "../../src/render/ir_raster_image_clip_v1.c",
+          "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf.native_clipped_path_source": {
+      "sources": {"files": ["test_native_clipped_path_source.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 60,
+      "labels": ["clipped-path", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_clipped_path_source_oom": {
+      "sources": {
+        "files": [
+          "test_native_clipped_path_source_oom.cpp", "../../src/backend/qpdf_page_ir.cpp",
+          "../../src/ir/ir.c", "../../src/resource/resource_registry.c",
+          "../../src/render/native_device_ir_v1.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c", "../../src/render/ir_raster_scoped_mixed_v5.c",
+          "../../src/render/ir_raster_image_clip_v1.c", "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {
+        "includeDirs": ["$root/include", "$root/src"],
+        "defines": {"QUANTAPDF_NATIVE_SOURCE_STAGE_OOM_TEST": "1"},
+        "deps": ["quantapdf_backend", "quantapdf", "qpdf"]
+      },
+      "timeout": 60,
+      "labels": ["clipped-path", "conformance", "native", "oom", "source"]
+    },
+    "quantapdf.native_bounded_clip_pairs": {
+      "sources": {"files": ["test_native_bounded_clip_pairs.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 60,
+      "labels": ["conformance", "native", "public-api", "two-clip"]
+    },
+    "quantapdf.native_bounded_clip_pairs_oom": {
+      "sources": {
+        "files": [
+          "test_native_bounded_clip_pairs_oom.cpp", "../../src/backend/qpdf_page_ir.cpp",
+          "../../src/ir/ir.c", "../../src/resource/resource_registry.c",
+          "../../src/render/native_device_ir_v1.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c", "../../src/render/ir_raster_scoped_mixed_v5.c",
+          "../../src/render/ir_raster_image_clip_v1.c", "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {
+        "includeDirs": ["$root/include", "$root/src"],
+        "defines": {"QUANTAPDF_NATIVE_SOURCE_STAGE_OOM_TEST": "1"},
+        "deps": ["quantapdf_backend", "quantapdf", "qpdf"]
+      },
+      "timeout": 60,
+      "labels": ["conformance", "native", "oom", "source", "two-clip"]
+    },
+    "quantapdf_native_clip_states_device": {
+      "sources": {
+        "files": [
+          "test_native_clip_states_device.c", "../../src/render/native_device_ir_v1.c",
+          "../../src/render/ir_raster_v1.c", "../../src/render/ir_stroke_polyline_v1.c",
+          "../../src/render/ir_raster.c", "../../src/render/native_device_plan.c",
+          "../../src/render/ir_raster_scoped_mixed_v5.c", "../../src/render/ir_raster_image_clip_v1.c",
+          "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf.native_clip_states_source": {
+      "sources": {"files": ["test_native_clip_states_source.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 60,
+      "labels": ["clip-states", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_clip_states_source_oom": {
+      "sources": {
+        "files": [
+          "test_native_clip_states_source_oom.cpp", "../../src/backend/qpdf_page_ir.cpp",
+          "../../src/ir/ir.c", "../../src/resource/resource_registry.c",
+          "../../src/render/native_device_ir_v1.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c", "../../src/render/ir_raster_scoped_mixed_v5.c",
+          "../../src/render/ir_raster_image_clip_v1.c", "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {
+        "includeDirs": ["$root/include", "$root/src"],
+        "defines": {"QUANTAPDF_NATIVE_SOURCE_STAGE_OOM_TEST": "1"},
+        "deps": ["quantapdf_backend", "quantapdf", "qpdf"]
+      },
+      "timeout": 60,
+      "labels": ["clip-states", "conformance", "native", "oom", "source"]
+    },
+    "quantapdf_native_compound_clip_device": {
+      "sources": {
+        "files": [
+          "test_native_compound_clip_device.c", "../../src/render/native_device_ir_v1.c",
+          "../../src/render/ir_raster_v1.c", "../../src/render/ir_stroke_polyline_v1.c",
+          "../../src/render/ir_raster.c", "../../src/render/native_device_plan.c",
+          "../../src/render/ir_raster_scoped_mixed_v5.c", "../../src/render/ir_raster_image_clip_v1.c",
+          "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf.native_compound_clip_source": {
+      "sources": {"files": ["test_native_compound_clip_source.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 60,
+      "labels": ["compound-clip", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_compound_clip_source_oom": {
+      "sources": {
+        "files": [
+          "test_native_compound_clip_source_oom.cpp", "../../src/backend/qpdf_page_ir.cpp",
+          "../../src/ir/ir.c", "../../src/resource/resource_registry.c",
+          "../../src/render/native_device_ir_v1.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c", "../../src/render/ir_raster_scoped_mixed_v5.c",
+          "../../src/render/ir_raster_image_clip_v1.c", "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {
+        "includeDirs": ["$root/include", "$root/src"],
+        "defines": {"QUANTAPDF_NATIVE_SOURCE_STAGE_OOM_TEST": "1"},
+        "deps": ["quantapdf_backend", "quantapdf", "qpdf"]
+      },
+      "timeout": 60,
+      "labels": ["compound-clip", "conformance", "native", "oom", "source"]
+    },
+    "quantapdf_native_unclipped_prefix_device": {
+      "sources": {
+        "files": [
+          "test_native_unclipped_prefix_device.c", "../../src/render/native_device_ir_v1.c",
+          "../../src/render/ir_raster_v1.c", "../../src/render/ir_stroke_polyline_v1.c",
+          "../../src/render/ir_raster.c", "../../src/render/native_device_plan.c",
+          "../../src/render/ir_raster_scoped_mixed_v5.c", "../../src/render/ir_raster_image_clip_v1.c",
+          "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf.native_unclipped_prefix_source": {
+      "sources": {"files": ["test_native_unclipped_prefix_source.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 60,
+      "labels": ["conformance", "native", "public-api", "unclipped-prefix"]
+    },
+    "quantapdf.native_unclipped_prefix_source_oom": {
+      "sources": {
+        "files": [
+          "test_native_unclipped_prefix_source_oom.cpp", "../../src/backend/qpdf_page_ir.cpp",
+          "../../src/ir/ir.c", "../../src/resource/resource_registry.c",
+          "../../src/render/native_device_ir_v1.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c", "../../src/render/ir_raster_scoped_mixed_v5.c",
+          "../../src/render/ir_raster_image_clip_v1.c", "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {
+        "includeDirs": ["$root/include", "$root/src"],
+        "defines": {"QUANTAPDF_NATIVE_SOURCE_STAGE_OOM_TEST": "1"},
+        "deps": ["quantapdf_backend", "quantapdf", "qpdf"]
+      },
+      "timeout": 60,
+      "labels": ["conformance", "native", "oom", "source", "unclipped-prefix"]
+    },
+    "quantapdf_native_sibling_clip_device": {
+      "sources": {
+        "files": [
+          "test_native_sibling_clip_device.c", "../../src/render/native_device_ir_v1.c",
+          "../../src/render/ir_raster_v1.c", "../../src/render/ir_stroke_polyline_v1.c",
+          "../../src/render/ir_raster.c", "../../src/render/native_device_plan.c",
+          "../../src/render/ir_raster_scoped_mixed_v5.c", "../../src/render/ir_raster_image_clip_v1.c",
+          "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf.native_sibling_clip_source": {
+      "sources": {"files": ["test_native_sibling_clip_source.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 60,
+      "labels": ["conformance", "native", "public-api", "sibling-clip"]
+    },
+    "quantapdf.native_sibling_clip_source_oom": {
+      "sources": {
+        "files": [
+          "test_native_sibling_clip_source_oom.cpp", "../../src/backend/qpdf_page_ir.cpp",
+          "../../src/ir/ir.c", "../../src/resource/resource_registry.c",
+          "../../src/render/native_device_ir_v1.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c", "../../src/render/ir_raster_scoped_mixed_v5.c",
+          "../../src/render/ir_raster_image_clip_v1.c", "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {
+        "includeDirs": ["$root/include", "$root/src"],
+        "defines": {"QUANTAPDF_NATIVE_SOURCE_STAGE_OOM_TEST": "1"},
+        "deps": ["quantapdf_backend", "quantapdf", "qpdf"]
+      },
+      "timeout": 60,
+      "labels": ["conformance", "native", "oom", "sibling-clip", "source"]
+    },
+    "quantapdf.native_clip_page_isolation_source": {
+      "sources": {"files": ["test_native_clip_page_isolation_source.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 60,
+      "labels": ["clip-page-isolation", "conformance", "native", "public-api"]
+    },
+    "quantapdf.native_source_resource_ancestry": {
+      "sources": {"files": ["test_native_source_resource_ancestry.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 60,
+      "labels": ["conformance", "native", "page-tree", "public-api", "resources"]
+    },
+    "quantapdf.native_page_geometry_ancestry": {
+      "sources": {"files": ["test_native_page_geometry_ancestry.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 60,
+      "labels": ["conformance", "geometry", "native", "page-tree", "public-api"]
+    },
+    "quantapdf.native_source_pagetree_contract": {
+      "sources": {
+        "files": [
+          "test_native_source_pagetree_contract.cpp", "../../src/ir/ir.c",
+          "../../src/resource/resource_registry.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf_backend", "quantapdf", "qpdf"]},
+      "timeout": 60,
+      "labels": ["conformance", "native", "page-tree", "public-api", "source"]
+    },
+    "quantapdf.native_v10_corpus_integrity": {
+      "tool": "python",
+      "args": ["$root/tests/native/slate_corpus.py", "corpus_integrity"],
+      "timeout": 20,
+      "labels": ["conformance", "corpus", "native", "sha256", "source"]
+    },
+    "quantapdf.native_v10_corpus_replay": {
+      "tool": "python",
+      "args": [
+        "$root/tests/native/slate_corpus.py", "corpus_replay",
+        "${artifact:quantapdf_native_v10_corpus_replay}"
+      ],
+      "timeout": 60,
+      "labels": ["conformance", "corpus", "native", "public-api", "replay"]
+    },
+    "quantapdf.native_v10_corpus_reconcile": {
+      "tool": "python",
+      "args": [
+        "$root/tests/native/slate_corpus.py", "corpus_reconcile",
+        "${artifact:quantapdf_native_v10_corpus_replay}"
+      ],
+      "timeout": 20,
+      "labels": ["conformance", "corpus", "native", "reconcile", "source"]
+    },
+    "quantapdf.native_v10_external_integrity": {
+      "tool": "python",
+      "args": ["$root/tests/native/slate_corpus.py", "external_integrity"],
+      "timeout": 30,
+      "labels": ["conformance", "external", "native", "provenance", "sha256"]
+    },
+    "quantapdf.native_v10_external_replay": {
+      "tool": "python",
+      "args": [
+        "$root/tests/native/slate_corpus.py", "external_replay",
+        "${artifact:quantapdf_native_v10_external_replay}"
+      ],
+      "timeout": 40,
+      "labels": ["conformance", "external", "native", "public-api", "replay"]
+    },
+    "quantapdf.native_v10_external_reconcile": {
+      "tool": "python",
+      "args": [
+        "$root/tests/native/slate_corpus.py", "external_reconcile",
+        "${artifact:quantapdf_native_v10_external_replay}"
+      ],
+      "timeout": 30,
+      "labels": ["conformance", "external", "native", "reconcile"]
+    },
+    "quantapdf.native_v10_external_remaining": {
+      "tool": "python",
+      "args": [
+        "$root/tests/native/slate_corpus.py", "external_remaining",
+        "${artifact:quantapdf_native_v10_external_remaining}"
+      ],
+      "timeout": 60,
+      "labels": ["conformance", "external", "native", "public-api", "refusal", "rgb", "wstar"]
+    },
+    "quantapdf.native_v10_external_remaining_reconcile": {
+      "tool": "python",
+      "args": [
+        "$root/tests/native/slate_corpus.py", "external_remaining_reconcile",
+        "${artifact:quantapdf_native_v10_external_remaining}"
+      ],
+      "timeout": 30,
+      "labels": ["conformance", "external", "native", "reconcile", "rgb", "status"]
+    },
+    "quantapdf.native_v10_opaque_gs": {
+      "tool": "python",
+      "args": ["$root/tests/native/slate_corpus.py", "opaque_gs", "${artifact:quantapdf_native_v10_opaque_gs}"],
+      "timeout": 75,
+      "labels": ["conformance", "external", "group", "gs", "native", "opaque", "public-api"]
+    },
+    "quantapdf_native_full_canvas_rect_budget": {
+      "sources": {
+        "files": [
+          "test_native_full_canvas_rect_budget.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf.native_v10_external_clip_stroke": {
+      "tool": "python",
+      "args": [
+        "$root/tests/native/slate_corpus.py", "external_clip_stroke",
+        "${artifact:quantapdf_native_v10_external_clip_stroke}"
+      ],
+      "timeout": 70,
+      "labels": ["clipped-stroke", "conformance", "external", "native", "public-api"]
+    },
+    "quantapdf.native_v10_wstar_compound": {
+      "sources": {"files": ["test_native_v10_wstar_compound.cpp"]},
+      "private": {"includeDirs": ["$root/include", "$root/src"], "deps": ["quantapdf", "qpdf"]},
+      "timeout": 70,
+      "labels": ["conformance", "native", "public-api", "strict", "two-contour", "wstar"]
+    },
+    "quantapdf_native_clipped_region_budget": {
+      "sources": {
+        "files": [
+          "test_native_clipped_region_budget.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf_native_two_gs_visible_budget": {
+      "sources": {
+        "files": [
+          "test_native_two_gs_visible_budget.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c", "../../src/render/ir_raster_scoped_mixed_v5.c",
+          "../../src/render/ir_raster_image_clip_v1.c", "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf_native_three_gs_visible_budget": {
+      "sources": {
+        "files": [
+          "test_native_three_gs_visible_budget.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c", "../../src/render/ir_raster_scoped_mixed_v5.c",
+          "../../src/render/ir_raster_image_clip_v1.c", "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf_native_three_gs_branch_budget": {
+      "sources": {
+        "files": [
+          "test_native_three_gs_branch_budget.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c", "../../src/render/ir_raster_scoped_mixed_v5.c",
+          "../../src/render/ir_raster_image_clip_v1.c", "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf_native_three_gs_branch_stroke_work": {
+      "sources": {
+        "files": [
+          "test_native_three_gs_branch_stroke_work.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c", "../../src/render/ir_raster_scoped_mixed_v5.c",
+          "../../src/render/ir_raster_image_clip_v1.c", "../../src/render/ir_raster_image_v1.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 40,
+      "labels": ["conformance", "native"]
+    },
+    "quantapdf.native_two_curved_clip_c11": {
+      "sources": {
+        "files": [
+          "test_native_two_curved_clip_c11.c", "../../src/render/ir_raster_v1.c",
+          "../../src/render/ir_stroke_polyline_v1.c", "../../src/render/ir_raster.c",
+          "../../src/render/native_device_plan.c"
+        ]
+      },
+      "private": {"includeDirs": ["$root/include", "$root/src"]},
+      "variants": [{"when": {"os": ["linux", "macos"]}, "private": {"libs": ["m"]}}],
+      "timeout": 30,
+      "labels": ["c11", "conformance", "curved-clip", "native", "ownership"]
+    },
+    "quantapdf.pdf_annotation_transaction": {
+      "sources": {"files": ["../test_pdf_annotation_mutation.c", "../pdf_edit_fault_hook.c"]},
+      "private": {
+        "includeDirs": ["$root/include", "$root/src"],
+        "defines": {
+          "ENCRYPTED_PDF": "\"$root/tests/fixtures/encrypted-one-page.pdf\"",
+          "JS_PDF": "\"$root/tests/fixtures/annotation-mutation-js.pdf\"",
+          "LATE_MALFORMED_PDF": "\"$root/tests/fixtures/annotations-late-malformed.pdf\"",
+          "MUTATION_PDF": "\"$root/tests/fixtures/annotation-mutation.pdf\"",
+          "NONARRAY_ANNOTS_PDF": "\"$root/tests/fixtures/annotations-nonarray.pdf\"",
+          "NON_PDF": "\"$root/tests/fixtures/composition-non-pdf.txt\"",
+          "NO_ANNOTS_PDF": "\"$root/tests/fixtures/one-page.pdf\"",
+          "OUTPUT_A_PDF": "\"$builddir/annotation-mutation-a.pdf\"",
+          "OUTPUT_B_PDF": "\"$builddir/annotation-mutation-b.pdf\"",
+          "OUTPUT_JS_PDF": "\"$builddir/annotation-mutation-js.pdf\"",
+          "QUANTAPDF_TESTING": "1",
+          "SIGNED_PDF": "\"$root/tests/fixtures/annotation-mutation-signed.pdf\"",
+          "UNSIGNED_SIGNATURE_PDF": "\"$root/tests/fixtures/annotation-mutation-unsigned-signature.pdf\""
+        },
+        "deps": ["quantapdf"]
+      },
+      "args": ["transaction"],
+      "timeout": 60,
+      "labels": ["native", "oom", "transactions"]
+    }
+  }
+}

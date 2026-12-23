@@ -527,7 +527,23 @@ The authoritative compiler/dependency setup is
 [presets/CI.json](../presets/CI.json). Windows uses LLVM-MinGW; Linux/macOS use
 runner Clang. Use the selected platform/triplet and the same build's libraries.
 
-With that environment configured:
+### Slate SDK
+
+Follow the [native toolchain setup](ci.md#slate-builds) and run
+
+```sh
+slate exec restore
+slate build --preset release
+slate install --preset release --target quantapdf --components runtime,dev --prefix build/sdk
+```
+
+Use the installed `share/slate/quantapdf/pkg.json` entry in the consuming
+project's `libraries` array. Add `quantapdf` to the consuming target's
+`private.deps`. The Windows x64 build provides an LLVM-MinGW import library
+and stages runtime DLLs in `bin`. Linux and macOS use static libraries.
+The `release-tests` preset enables test hooks in a separate build directory.
+
+### CMake SDK
 
 ```sh
 cmake --preset ci-native
