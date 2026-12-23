@@ -391,10 +391,10 @@ static int atomic_rejections()
     const std::vector<std::string> bad={
         "q "+path+" W q 16 0 0 12 8 3 cm /I Do Q Q",
         "q "+path+" W* n q 16 0 0 12 8 3 cm /Missing Do Q Q",
-        ready+" S",
-        ready+" BT 1 Tr ET",
+        ready+" 1 S",
+        ready+" BT /Span MP ET",
         ready+" 2 G",
-        ready+" 1 0 0 rg 4 4 8 6 re f 1 0 0 rg 4 4 8 6 re S",
+        ready+" 1 0 0 rg 4 4 8 6 re f 1 0 0 rg 4 4 8 6 re 1 S",
         ready+" Q",
         ready+" q",
         /* Cropped source legitimately admits geometry outside the CropBox;
@@ -407,9 +407,9 @@ static int atomic_rejections()
         "q 4 5 m 4 18 20 18 20 5 c 20 4 l 4 4 l h W 1 n "
           "q 16 0 0 12 8 3 cm /I Do Q Q",
         "q "+path+" W* n q 16 0 0 12 8 3 cm /I Do Q "
-            "Q 4 5 m 4 18 20 18 20 5 c S",
+            "Q [.001] 0 d 4 5 m 4 18 20 18 20 5 c S",
         "q "+path+" W* n q 16 0 0 12 8 3 cm /I Do Q "
-            "Q 1 0 0 rg 4 4 8 6 re f BT 1 Tr ET"
+            "Q 1 0 0 rg 4 4 8 6 re f BT /Span MP ET"
     };
     const std::string admitted[]={
         "q "+path+" W n "+path+" W* n "+path+" W n q 16 0 0 12 8 3 cm /I Do Q Q",
@@ -421,6 +421,13 @@ static int atomic_rejections()
         std::vector<unsigned char> actual,reference;
         CHECK(render(original(content,true,4,0,crop),4,0,dpi,crop,actual)==EXIT_SUCCESS);
         CHECK(render(original(ready,true,4,0,crop),4,0,dpi,crop,reference)==EXIT_SUCCESS && actual==reference);
+    }
+    for(int dpi:{72,96,144}) {
+        std::vector<unsigned char> actual,reference;
+        const std::string stroke=" [1] 0 d 4 5 m 4 18 20 18 20 5 c S";
+        CHECK(render(original(ready+stroke,true,4,0,0),4,0,dpi,0,actual)==EXIT_SUCCESS);
+        CHECK(render(original(ready+" [1 1] 2 d 4 5 m 4 18 20 18 20 5 c S",true,4,0,0),4,0,dpi,0,reference)==EXIT_SUCCESS);
+        CHECK(actual==reference);
     }
     for(const auto& content:bad)
     for(int dpi:{72,96,144})
@@ -551,9 +558,9 @@ static int empty_clip_atomic_refusals()
         "q W n q 16 0 0 12 8 3 cm /I Do Q",
         "q W n "+draw+" Q",
         "q W n q 16 0 0 12 8 3 cm /Missing Do Q Q",
-        "q W n "+draw+" BT 1 Tr ET",
-        "q W* n "+draw+" 4 4 m S",
-        "q W n "+draw+" 1 0 0 rg 8 6 8 6 re f BT 1 Tr ET",
+        "q W n "+draw+" BT /Span MP ET",
+        "q W* n "+draw+" 4 4 m 1 S",
+        "q W n "+draw+" 1 0 0 rg 8 6 8 6 re f BT /Span MP ET",
     };
     const std::pair<std::string,std::string> admitted[]={
         {"q W n "+draw+" q 4 4 8 6 re W* n Q",""},
@@ -777,8 +784,8 @@ static int two_rectangle_atomic_refusals()
         "q "+first+" W n W* 1 n "+image,
         "q "+first+" W n "+second+" W n "+
             "q 16 0 0 12 8 3 cm /Missing Do Q Q",
-        "q "+first+" W n "+second+" W* n "+image+" BT 1 Tr ET",
-        "q "+first+" W n "+second+" W n "+image+" S",
+        "q "+first+" W n "+second+" W* n "+image+" BT /Span MP ET",
+        "q "+first+" W n "+second+" W n "+image+" 1 S",
         "q "+first+" W n "+second+" W n "+image+" Q",
     };
     for(const auto& input:bad)

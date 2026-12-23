@@ -1,6 +1,4 @@
-/* Public Native V10 validates stroke-only PDF M/d metadata without
- * implementing Stroke. QPDF independently authors ORIGINAL source PDFs;
- * a single owned C11 raster is the only actual pixel producer. */
+/* Compare miter and dash state with equivalent public PDF geometry. */
 #include <quantapdf/quantapdf.h>
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFObjectHandle.hh>
@@ -129,6 +127,15 @@ struct case_data {
     bool blank;
 };
 static const case_data cases[]={
+    {"2 j 4 4 8 6 re S","1 M 1 0 0 rg 4 4 8 6 re S",false,false},
+    {"4 4 8 6 re f [1 1] 0 d 4 4 8 6 re S","[1] 0 d 4 4 8 6 re B",false,false},
+    {"4 5 2 2 re 8 5 2 2 re f",
+     "2 w [2] 0 d q [1] 1 d BT ET Q 4 6 m 12 6 l S",false,false},
+    {"4 5 1 2 re 7 5 2 2 re 11 5 1 2 re f",
+     "BT ET 2 w [2 2] 1 d 4 6 m 12 6 l S",false,false},
+    {"0 w 5 4 m 9 4 l 11 4 m 15 4 l 17 4 m 21 4 l 23 4 m 25 4 l S",
+     "2 0 0 1 1 0 cm 0 w [2 1] 0 d 2 4 m 12 4 l S",false,false},
+    {"","[1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1] 0 d",false,true},
     {"", "1 M [] 0 d", false,true},
     {"1 0 0 rg 4 4 8 6 re f",
      "1 M [1 2] 0 d 1 0 0 rg 4 4 8 6 re f",false,false},
@@ -199,10 +206,11 @@ static int negative()
         "true 0 d","[] true d","[-1] 0 d","[0 0] 0 d",
         "[1000000 1] 0 d","[1] -1 d","[1] 1000001 d",
         "[1 true] 0 d",
-        "[1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1] 0 d",
-        "1 M 1 0 0 rg 4 4 8 6 re S",
-        "[1] 0 d 4 4 8 6 re B",
-        "1 M BT 1 Tr ET",
+        ("[1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 "
+        "1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1] 0 d"),
+        "1001 M 1 0 0 rg 4 4 8 6 re S",
+        "[1] 0 d 4 4 8 6 re 1 B",
+        "1 M BT /Span MP ET",
         "[] 0 d Q",
         "1 M /Missing Do",
         "q 12 6 8 9 re W 1 M n Q",

@@ -4,24 +4,31 @@
 #include <algorithm>
 
 namespace native_page_text {
-inline std::vector<unsigned char> hello(unsigned dpi,unsigned original_turn=0u)
+inline std::vector<unsigned char> rgba_reference(const std::string& name,unsigned dpi,unsigned original_turn=0u)
 {
+    const bool compressed=original_turn!=0u || name!="hello";
     const auto path=std::filesystem::path(__FILE__).parent_path()/"goldens"/
-        ("roboto-hello-"+std::to_string(dpi)+"-m0"+(original_turn?"-rotate"+std::to_string(original_turn):"")+
-         (original_turn?".rgba.z":".rgba"));
+        ("roboto-"+name+"-"+std::to_string(dpi)+"-m0"+(original_turn?"-rotate"+std::to_string(original_turn):"")+
+         (compressed?".rgba.z":".rgba"));
     std::ifstream file(path,std::ios::binary);
     const std::vector<unsigned char> encoded{std::istreambuf_iterator<char>(file),{}};
     const size_t pixels=((128u*dpi+71u)/72u)*((64u*dpi+71u)/72u);
     std::vector<unsigned char> rgba;
-    if(original_turn!=0u) {
+    if(compressed) {
         rgba.resize(4u*pixels);uLongf size=static_cast<uLongf>(rgba.size());
         if(uncompress(rgba.data(),&size,encoded.data(),static_cast<uLong>(encoded.size()))!=Z_OK || size!=rgba.size())
-            throw std::runtime_error("invalid compressed independent Hello reference");
+            throw std::runtime_error("invalid compressed independent "+name+" reference");
     } else rgba=encoded;
-    if(rgba.size()!=4u*pixels)throw std::runtime_error("missing independent Hello page reference");
+    if(rgba.size()!=4u*pixels)throw std::runtime_error("missing independent "+name+" page reference");
+    return rgba;
+}
+inline std::vector<unsigned char> reference(const std::string& name,unsigned dpi,unsigned original_turn=0u)
+{
+    const auto rgba=rgba_reference(name,dpi,original_turn);
+    const auto pixels=rgba.size()/4u;
     std::vector<unsigned char> rgb(3u*pixels);
     for(size_t i=0u;i<pixels;++i) {
-        if(rgba[4u*i+3u]!=255u)throw std::runtime_error("nonopaque independent Hello reference");
+        if(rgba[4u*i+3u]!=255u)throw std::runtime_error("nonopaque independent "+name+" reference");
         std::copy_n(rgba.data()+4u*i,3u,rgb.data()+3u*i);
     }
     return rgb;
@@ -76,7 +83,7 @@ inline original create(unsigned kind,int rotation,bool crop,bool encrypted)
     const size_t scale=ref/72u,sw=(swap?64u:128u)*scale;
     const size_t w=(crop?60u:128u)*scale,h=(crop?20u:64u)*scale;
     out.width=swap?h:w;out.height=swap?w:h;
-    const auto old=hello(ref,turns);out.expected.resize(3u*w*h);
+    const auto old=reference("hello",ref,turns);out.expected.resize(3u*w*h);
     static const size_t left[4]={20u,24u,48u,20u},top[4]={20u,20u,24u,48u};
     for(size_t y=0u;y<out.height;++y)for(size_t x=0u;x<out.width;++x)
         std::copy_n(old.data()+3u*((y+(crop?top[turns/90u]*scale:0u))*sw+x+(crop?left[turns/90u]*scale:0u)),3u,

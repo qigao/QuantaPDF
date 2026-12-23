@@ -8,7 +8,9 @@
 #ifdef __cplusplus
 #include <cstdint>
 #include <map>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace quantapdf::detail {
@@ -19,8 +21,23 @@ enum class sfnt_outline_kind {
     cff2
 };
 
+/* PDF CID fonts supply their own glyph IDs. Simple fonts select a
+ * Unicode or symbol subtable according to the PDF font dictionary. */
+enum class ttf_mapping { unicode, pdf_cid, pdf_winansi, pdf_symbolic };
+
 struct ttf_outline_point { double x,y; bool on_curve; };
 using ttf_outline_contour=std::vector<ttf_outline_point>;
+
+/* Both tables borrow the face's immutable font program. After one full
+ * validation, a GID below num_glyphs selects a slice in O(1) space/time. */
+struct ttf_glyph_index {
+    unsigned char const* loca = nullptr;
+    unsigned char const* glyf = nullptr;
+    size_t stride = 0u;
+
+    uint32_t offset(size_t i) const;
+    std::span<unsigned char const> glyph(size_t gid) const;
+};
 
 struct ttf_font_face {
     unsigned char const* data = nullptr;
@@ -34,6 +51,7 @@ struct ttf_font_face {
     size_t cmap_offset = 0u;
     size_t cmap_size = 0u;
     uint16_t cmap_format = 0u;
+    uint16_t symbol_prefix = 0u;
     int16_t bbox[4] = {};
     double ascent = 0.0;
     double descent = 0.0;
@@ -46,20 +64,27 @@ struct ttf_font_face {
     static quantapdf_status parse(
         unsigned char const* data,
         size_t size,
-        ttf_font_face* out);
-
-    /* CIDFontType2 uses PDF CIDToGIDMap, not an sfnt Unicode cmap. */
-    static quantapdf_status parse_cid(unsigned char const* data,
-        size_t size,ttf_font_face* out);
+        ttf_font_face* out,
+        ttf_mapping mapping = ttf_mapping::unicode);
+    // For a selected installed face, including one member of a TTC.
+    // Borrows the table storage for glyph_for and outline_for only.
+    static quantapdf_status from_outline_tables(
+        std::span<const unsigned char> head, std::span<const unsigned char> maxp,
+        std::span<const unsigned char> cmap, std::span<const unsigned char> loca,
+        std::span<const unsigned char> glyf, ttf_font_face* out);
+    // Symbol fonts take the original PDF byte, other cmaps take Unicode.
     uint16_t glyph_for(uint32_t codepoint) const;
+    // Resolve only the supplied names. Zero denotes an absent/unnamed glyph.
+    quantapdf_status post_glyphs(std::map<std::string_view,uint16_t>& wanted) const;
     int width_for(uint16_t glyph) const;
-    /* Unhinted glyf outlines, with bounded XY-positioned composite expansion.
+    /* The first outline request initializes the face-local index.
+     * Unhinted glyf outlines, with bounded XY-positioned composite expansion.
      * No font bytecode, system-font lookup or replacement outline is used. */
     quantapdf_status outline_for(uint16_t glyph,
-        std::vector<ttf_outline_contour> *out,size_t max_points=8192u) const;
+        std::vector<ttf_outline_contour> *out,size_t max_points=8192u);
 private:
-    static quantapdf_status parse_program(unsigned char const* data,
-        size_t size,ttf_font_face* out,bool require_unicode_cmap);
+    ttf_glyph_index index;
+    std::span<unsigned char const> post_table;
 };
 
 quantapdf_status decode_utf8_codepoints(

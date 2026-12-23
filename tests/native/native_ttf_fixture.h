@@ -14,24 +14,36 @@
 #include <vector>
 #include <zlib.h>
 
+inline constexpr char native_stroke_word[]=
+    ".5 w BT /F 12 Tf 1 Tr 12 20 Td [<002d> -287 <004a> -470 <0051> -757 <0051> -757 <0054>] TJ ET";
 
 /* Test-author sfnt packaging only: copy every original table byte except
  * cmap/DSIG, rebuild directory offsets/search fields and whole-font checksum.
  * No outlines or metrics are decoded or changed. ISO 32000-1 9.9 requires
- * cmap omission for embedded CID fonts; original PDF CIDToGIDMap selects GIDs. */
-inline std::string native_cid_font_program(const std::string& original)
+ * cmap omission for CID fonts. Simple fonts replace cmap or post. */
+inline std::string native_pdf_font_program(const std::string& original,const std::string& cmap={},
+    const std::string& post={})
 {
     const auto u16=[&](size_t at) {return (unsigned char)original.at(at)*256u+(unsigned char)original.at(at+1u);};
     const auto u32=[&](size_t at) {return (uint32_t)u16(at)*65536u+u16(at+2u);};
     struct table {size_t entry;uint32_t offset,length;};std::vector<table> tables;
     for(unsigned i=0u;i<u16(4u);++i) {
         const size_t at=12u+16u*i;const auto tag=original.substr(at,4u);
-        if(tag!="cmap" && tag!="DSIG")tables.push_back({at,u32(at+8u),u32(at+12u)});
+        if(tag!="DSIG" && (tag!="cmap" || !cmap.empty() || !post.empty()))
+            tables.push_back({at,u32(at+8u),u32(at+12u)});
     }
     std::string out=original.substr(0u,12u);out.resize(12u+16u*tables.size(),'\0');
     const auto put16=[&](size_t at,unsigned v) {out.at(at)=char(v>>8u);out.at(at+1u)=char(v);};
     const auto put32=[&](size_t at,uint32_t v) {
         for(unsigned j=0u;j<4u;++j)out.at(at+j)=char(v>>(24u-8u*j));
+    };
+    const auto checksum=[&](size_t first) {
+        uint32_t sum=0u;
+        for(size_t at=first;at<out.size();at+=4u) {
+            uint32_t word=0u;for(unsigned j=0u;j<4u;++j)word=(word<<8u)|(unsigned char)out[at+j];
+            sum+=word;
+        }
+        return sum;
     };
     unsigned power=1u,selector=0u;
     while(power*2u<=tables.size()) {power*=2u;++selector;}
@@ -41,17 +53,20 @@ inline std::string native_cid_font_program(const std::string& original)
     for(size_t i=0u;i<tables.size();++i) {
         const auto& t=tables[i];const size_t at=12u+16u*i,offset=out.size();
         out.replace(at,8u,original,t.entry,8u);put32(at+8u,(uint32_t)offset);put32(at+12u,t.length);
-        out.append(original,t.offset,t.length);
+        const auto* replacement=original.compare(t.entry,4u,"cmap")==0 && !cmap.empty()?&cmap:
+            original.compare(t.entry,4u,"post")==0 && !post.empty()?&post:nullptr;
+        if(replacement)out.append(*replacement);
+        else out.append(original,t.offset,t.length);
         while(out.size()%4u!=0u)out+='\0';
+        if(replacement) {
+            put32(at+4u,checksum(offset));
+            put32(at+12u,static_cast<uint32_t>(replacement->size()));
+        }
         if(original.compare(t.entry,4u,"head")==0)head=offset;
     }
     if(head==0u)throw std::runtime_error("missing original head");
-    put32(head+8u,0u);uint32_t sum=0u;
-    for(size_t at=0u;at<out.size();at+=4u) {
-        uint32_t word=0u;for(unsigned j=0u;j<4u;++j)word=(word<<8u)|(unsigned char)out[at+j];
-        sum+=word;
-    }
-    put32(head+8u,UINT32_C(0xb1b0afba)-sum);return out;
+    put32(head+8u,0u);
+    put32(head+8u,UINT32_C(0xb1b0afba)-checksum(0u));return out;
 }
 
 inline std::string native_ttf_fixture(int mode=0,bool translated_clip=false)
@@ -76,7 +91,7 @@ inline std::string native_ttf_fixture(int mode=0,bool translated_clip=false)
         if(mode==27) {bytes.at(glyph+12u)=char(0x09);bytes.at(glyph+13u)=char(0x0d);} // cycle
         if(mode==28)bytes.at(glyph+11u)=char((unsigned char)bytes.at(glyph+11u)&~2u); // point attachment
     }
-    bytes=native_cid_font_program(bytes);
+    bytes=native_pdf_font_program(bytes);
     if(mode==17)bytes.resize(24u);
     auto pdf=QPDF::create();pdf->emptyPDF();
     auto root=pdf->getRoot().getKey("/Pages");
@@ -221,7 +236,7 @@ inline std::string native_ttf_fixture(int mode=0,bool translated_clip=false)
         if(mode==52 || mode==63)text+=" /Missing Do";
         if(mode==53)text+=" 0 0 1 rg 1 1 2 2 re f"; /* late Fill */
         if(mode==54)text+=" q 1 1 2 2 re W n Q"; /* unused late Clip */
-        if(mode==55)text+=" BT /F 24 Tf 1 Tr 12 20 Td <002d> Tj ET";
+        if(mode==55)text+=" BT /F 24 Tf 1 Tr 12 20 Td <002d> Tj /Span MP ET";
         if(mode==59)text+=" Q"; /* unbalanced restore */
         if(mode==61)text+=" "+draw; /* second original Image Do */
         if(mode==62)text+=" BT /F 24 Tf 12 20 Td <002d> Tj"; /* no ET */
@@ -241,12 +256,12 @@ inline std::string native_ttf_fixture(int mode=0,bool translated_clip=false)
             if(mode==68)text+=" /Missing Do";
             if(mode==69)text+=" q 1 0 0 rg 2 2 4 4 re f Q";
             if(mode==70)text+=" q 12 12 8 8 re W n Q";
-            if(mode==71)text+=" q 1 1 2 2 re S Q";
+            if(mode==71)text+=" q 1 1 2 2 re 1 S Q";
             if(mode==72)resources.replaceKey("/ExtGState",O::newDictionary());
             if(mode==73)xobjects.replaceKey("/J",image);
             if(mode==74)fonts.replaceKey("/G",font);
             if(mode==76)text+=" Q";
-            if(mode==77)text+=" BT /F 24 Tf 1 Tr 12 20 Td <002d> Tj ET";
+            if(mode==77)text+=" BT /F 24 Tf 1 Tr 12 20 Td <002d> Tj /Span MP ET";
             if(mode==78)text+=" "+draw;
             if(mode==79)text+=" BT /F 24 Tf 12 20 Td <002d> Tj";
             if(mode>=83 && mode<=169) {
@@ -280,7 +295,7 @@ inline std::string native_ttf_fixture(int mode=0,bool translated_clip=false)
                 if(mode==86)text+=" 1 1 2 2 re W n"; /* late Clip after BT */
                 if(mode==87)resources.replaceKey(
                     "/ExtGState",O::newDictionary()); /* orphan resource */
-                if(mode==88)text+=" 1 1 2 2 re S"; /* late Stroke */
+                if(mode==88)text+=" 1 1 2 2 re 1 S"; /* late Stroke */
                 if(mode==89)text+=" /Missing Do"; /* hidden XObject */
                 if(mode==90)text="q "+text+" Q"; /* Clip inside prior q:
                                                      saved pre-Clip GS0

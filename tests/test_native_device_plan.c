@@ -146,6 +146,9 @@ static int test_crop_rotation_and_samples(void)
         CHECK(quantapdf_native_device_plan_create("0 0 595.28 841.89",
             "0 0 595.28 841.89", "1", 0, 144u, 1000000u, &p) ==
             QUANTAPDF_ERROR_UNSUPPORTED && zero_plan(&p));
+        OK(quantapdf_native_device_plan_create_scene("0 0 595.28 841.89",144.0f,NULL,
+            QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS,&p));
+        CHECK(p.width==1191u && p.height==1684u && p.stride==4764u);
     }
     return 0;
 }
@@ -275,7 +278,7 @@ static int test_fail_closed(void)
     } bad[] = {
         {"0 0 10 8", "0 0 10 8", "1", 45, 72u, 1000000u},
         {"0 0 10 8", "0 0 10 8", "1", 0, 0u, 1000000u},
-        {"0 0 10 8", "0 0 10 8", "1", 0, 72u, 1000001u},
+        {"0 0 10 8", "0 0 10 8", "1", 0, 72u, QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS+1u},
         {"0 0 10 8", "0 0 10.000000000001 8", "1", 0, 72u, 1000000u},
         {"0 0 10 8", "-.000000000001 0 10 8", "1", 0, 72u, 1000000u},
         {"0 0 10 8", "0 0 0 8", "1", 0, 72u, 1000000u},
@@ -415,9 +418,39 @@ static int test_binary32_dpi(void)
     return 0;
 }
 
+static int test_region(void)
+{
+    quantapdf_native_device_plan p;
+    const char *canvas="0 0 32 24";
+    quantapdf_rect crop={-0.25f,1.5f,3.0f,6.0f};
+    OK(quantapdf_native_device_plan_create_scene(canvas,96.0f,&crop,30u,&p));
+    CHECK(p.origin_x==-1 && p.origin_y==2 && p.width==5u && p.height==6u);
+    CHECK(p.stride==20u && p.size==120u && p.page_width==43u && p.page_height==32u);
+    CHECK(p.sample_width==171u && p.sample_height==128u);
+    CHECK(quantapdf_native_device_plan_create_scene(canvas,96.0f,&crop,29u,&p)==
+          QUANTAPDF_ERROR_UNSUPPORTED && zero_plan(&p));
+    crop.x1=nextafterf(3.0f,INFINITY);
+    OK(quantapdf_native_device_plan_create_scene(canvas,96.0f,&crop,36u,&p));
+    CHECK(p.width==6u && p.height==6u);
+    crop.x1=FLT_MAX;
+    CHECK(quantapdf_native_device_plan_create_scene(canvas,96.0f,&crop,36u,&p)==
+          QUANTAPDF_ERROR_UNSUPPORTED && zero_plan(&p));
+    const size_t cap=QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS;
+    crop=(quantapdf_rect){-1,0,2047,2048};
+    OK(quantapdf_native_device_plan_create_scene(canvas,72.0f,&crop,cap,&p));
+    CHECK(p.width*p.height==cap && p.size==4u*cap && p.origin_x==-1);
+    crop.x1+=0.25;
+    CHECK(quantapdf_native_device_plan_create_scene(canvas,72.0f,&crop,cap,&p)==
+          QUANTAPDF_ERROR_UNSUPPORTED && zero_plan(&p));
+    crop=(quantapdf_rect){-1,0,1000000,1};
+    CHECK(quantapdf_native_device_plan_create_scene(canvas,72.0f,&crop,cap,&p)==
+          QUANTAPDF_ERROR_UNSUPPORTED && zero_plan(&p));
+    return 0;
+}
+
 int main(void)
 {
-    if (test_exact_grid_and_unit() || test_crop_rotation_and_samples() ||
+    if (test_region() || test_exact_grid_and_unit() || test_crop_rotation_and_samples() ||
         test_physical_grid() || test_integer_dpi() || test_fail_closed() || test_exact_sample_fringe() || test_binary32_dpi())
         return EXIT_FAILURE;
     puts("native device FIT/physical plans: exact grids, source maps and refusal contracts passed");

@@ -1016,6 +1016,24 @@ static void test_cubics(void)
     CHECK(image.size==reference.size && memcmp(image.pixels,reference.pixels,image.size)==0);
     quantapdf_ir_raster_image_dispose(&image);
     quantapdf_ir_raster_image_dispose(&reference);
+    /* s(1)=16 exactly. Crossing the vertex by just 1/8192 unit still
+     * produces a full miter, while a dash ending there has a butt cap. */
+    init();
+    ops[0].value.path.options.stroke_width=2.0f;
+    commands[0].point1=(quantapdf_point){2,4};
+    commands[1].kind=QUANTAPDF_COMPOSER_PATH_CUBIC_TO;
+    commands[1].point1=(quantapdf_point){6,4};
+    commands[1].point2=(quantapdf_point){10,8};
+    commands[1].point3=(quantapdf_point){10,16};
+    commands[2].point1=(quantapdf_point){18,16};
+    dash(16,20,0);
+    image=render_with(&curve_limits);
+    CHECK(alpha(&image,9,16)==0);
+    quantapdf_ir_raster_image_dispose(&image);
+    dash(16.0f+1.0f/8192.0f,20,0);
+    image=render_with(&curve_limits);
+    CHECK(alpha(&image,9,16)==255);
+    quantapdf_ir_raster_image_dispose(&image);
     /* A collinear but reversing cubic is not a line trace and remains refused. */
     dash_line();
     commands[1].kind=QUANTAPDF_COMPOSER_PATH_CUBIC_TO;
@@ -1023,9 +1041,12 @@ static void test_cubics(void)
     commands[1].point2=(quantapdf_point){4,16};
     commands[1].point3=(quantapdf_point){28,16};
     dash(4,4,0); reject();
-    /* Curved dash arc-length, interior stationary/cusp, precision and late
+    cubic_arch(); dash(4,4,0);
+    image=render_with(&curve_limits);
+    quantapdf_ir_raster_image_dispose(&image);
+    /* Excess dash work, interior stationary/cusp, precision and late
      * layer failures are explicit, atomic refusals. */
-    cubic_arch(); dash(4,4,0); reject();
+    cubic_arch(); dash(.001f,.001f,0); reject();
     cubic_arch(); commands[1].point1=(quantapdf_point){28,16}; commands[1].point2=(quantapdf_point){4,16}; reject();
     cubic_arch(); commands[1].point2.x=NAN; reject();
     cubic_arch(); commands[1].point3.y=1000001; reject();
@@ -1257,7 +1278,9 @@ int main(void)
     init(); ops[0].value.path.dash_count=1; reject();
     init(); ops[0].value.path.dash_phase=1; reject();
     init(); ops[0].value.path.options.stroke_argb=0x80ff0000u; reject();
-    init(); commands[2].kind=QUANTAPDF_COMPOSER_PATH_CUBIC_TO; dash(4,4,0); reject();
+    init(); commands[2].kind=QUANTAPDF_COMPOSER_PATH_CUBIC_TO; dash(4,4,0);
+    image=render(); CHECK(alpha(&image,9,16)==255);
+    quantapdf_ir_raster_image_dispose(&image);
     init(); commands[2].point1=(quantapdf_point){8.5f,16}; reject(); /* near-return cusp */
     /* Repeated zero-length LINE_TO commands are a single degenerate open
      * subpath: Butt caps succeed with exact empty coverage. */

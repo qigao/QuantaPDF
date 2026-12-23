@@ -1,6 +1,4 @@
-/* Public Native V10 validates stroke-only PDF G/RG/K metadata without
- * implementing Stroke. QPDF independently authors ORIGINAL source PDFs;
- * a single owned C11 raster is the only actual pixel producer. */
+/* Device colors in path, text and saved graphics state. */
 #include <quantapdf/quantapdf.h>
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFObjectHandle.hh>
@@ -52,6 +50,9 @@ static std::string original(const std::string& operators,
     pages.replaceKey("/Count",Obj::newInteger(1));
     if(!operators.empty())
         page.replaceKey("/Contents",pdf->newStream(operators));
+    auto resources=Obj::parse("<< /ColorSpace << /Inks /DeviceCMYK /Loop /Loop >> "
+                              "/ExtGState << /Half << /CA .5 /ca .25 >> >> >>");
+    page.replaceKey("/Resources",resources);
     if(with_image) {
         const std::string pixels(
             "\xff\0\0\0\xff\0\0\0\xff\xff\xff\0",12);
@@ -65,9 +66,7 @@ static std::string original(const std::string& operators,
         dict.replaceKey("/ColorSpace",Obj::newName("/DeviceRGB"));
         auto objects=Obj::newDictionary();
         objects.replaceKey("/I",image);
-        auto resources=Obj::newDictionary();
         resources.replaceKey("/XObject",objects);
-        page.replaceKey("/Resources",resources);
     }
     QPDFWriter writer(*pdf);
     writer.setOutputMemory();
@@ -78,7 +77,7 @@ static std::string original(const std::string& operators,
 }
 
 static int render(const std::string& bytes,int quarters,int rotation,
-                  int dpi,std::vector<unsigned char>& rgb)
+                  int dpi,std::vector<unsigned char>& rgb,bool alpha=false)
 {
     CHECK(write_pdf(bytes));
     quantapdf_context *context=nullptr;
@@ -92,6 +91,7 @@ static int render(const std::string& bytes,int quarters,int rotation,
     OK(quantapdf_load_page(doc,0,&page));
     quantapdf_render_options opts{};
     opts.dpi=(float)dpi;
+    opts.alpha=alpha;
     CHECK(quantapdf_render_page_with_options(
         page,&opts,&bitmap)==QUANTAPDF_OK && bitmap!=nullptr);
     int width=0,height=0,stride=0,channels=0;
@@ -105,13 +105,13 @@ static int render(const std::string& bytes,int quarters,int rotation,
     const int expected_w=(sw*quarters*dpi+287)/288;
     const int expected_h=(sh*quarters*dpi+287)/288;
     CHECK(width==expected_w && height==expected_h &&
-          stride==width*3 && channels==3 && pixels!=nullptr &&
+          stride==width*channels && channels==(alpha?4:3) && pixels!=nullptr &&
           bytes_count==(size_t)stride*(size_t)height);
     rgb.assign(pixels,pixels+bytes_count);
     quantapdf_drop_page(page);
     quantapdf_close(doc);
     quantapdf_drop_context(context);
-    /* Public Bitmap owns RGB independently of retired input handles. */
+    /* Public Bitmap owns the bytes independently of retired input handles. */
     const unsigned char *retained=nullptr;
     size_t retained_size=0u;
     OK(quantapdf_bitmap_data(bitmap,&retained,&retained_size));
@@ -128,6 +128,31 @@ struct case_data {
     bool blank;
 };
 static const case_data cases[]={
+    {"4 4 8 6 re S","0 0 0 1 K 4 4 8 6 re S",false,false},
+    {"1 0 0 rg 4 4 8 6 re f","0 0 0 1 K 0 1 1 0 k 4 4 8 6 re f",false,false},
+    {"0 .5 .75 rg 4 5 8 2 re f",
+     "1 .25 0 .25 K 2 w 4 6 m 12 6 l S",false,false},
+    {"0 1 1 RG 1 0 0 rg 4 4 8 6 re B*",
+     "1 0 0 0 K 0 1 1 0 k 4 4 8 6 re B*",false,false},
+    {"0 .5 .75 RG .75 .5 0 rg /Half gs 2 w 4 4 8 6 re B",
+     "/Half gs 2 w 1 .25 0 .25 K 0 .25 1 .25 k 4 4 8 6 re B",false,false},
+    {"0 0 1 RG 1 0 0 rg 4 4 8 6 re B",
+     "/Inks CS /DeviceCMYK cs q 0 G 1 g BT ET Q 1 1 0 0 SCN 0 1 1 0 sc 4 4 8 6 re B",false,false},
+    {"0 0 1 RG 1 0 0 rg 4 4 8 6 re B",
+     "0 0 0 1 K 0 0 0 1 k BT 1 1 0 0 SC 0 1 1 0 scn ET 4 4 8 6 re B",false,false},
+    {"1 0 1 RG 0 .5 .75 rg 4 4 8 6 re B",
+     "BT /DeviceCMYK CS /Inks cs 0 1 0 0 SC 1 .25 0 .25 scn ET 4 4 8 6 re B",false,false},
+    {"4 4 8 6 re B","1 0 0 RG 0 1 0 rg /DeviceCMYK CS /Inks cs 4 4 8 6 re B",false,false},
+    {"0 1 0 RG 0 0 1 rg 4 4 8 6 re B",
+     "1 0 1 0 K 1 1 0 0 k q 0 G 1 g BT ET Q 4 4 8 6 re B",false,false},
+    {"0 .5 .75 RG [2 1] 0 d 4 5 m 4 18 20 18 20 5 c S",
+     "BT ET 1 .25 0 .25 K [2 1] 0 d 4 5 m 4 18 20 18 20 5 c S",false,false},
+    {"1 0 0 rg 4 4 8 6 re f","1 0 0 rg 4 4 8 6 re f 0 0 0 1 K 0 1 1 0 k",false,false},
+    {"","0 0 0 RG /DeviceCMYK cs",false,true},
+    {"4 4 8 6 re S","0 G 4 4 8 6 re S",false,false},
+    {"0.25 0.5 1 rg 4 5 8 2 re f",
+     "0.25 0.5 1 RG q 0 G BT ET Q 2 w 4 6 m 12 6 l S",false,false},
+    {"0.5 g 4 5 8 2 re f","BT ET 0.5 G 2 w 4 6 m 12 6 l S",false,false},
     {"",
      "0 G 0 0 0 RG 0 0 0 1 K",false,true},
     {"1 0 0 rg 4 4 8 6 re f",
@@ -206,17 +231,27 @@ static int negative()
         "1 0 0 rg 4 4 8 6 re f 0 2 0 RG",
         "1 0 0 rg 4 4 8 6 re f 0 0 0 2 K",
         "q 12 6 8 9 re W 0 G n Q",
-        "0 G 4 4 8 6 re S",
-        "0 0 0 RG BT 1 Tr ET",
-        "0 0 0 1 K 0 1 1 0 k 4 4 8 6 re f",
+        "0 0 0 1 K 4 4 8 6 re 2 S",
+        "0 0 0 RG BT /Span MP ET",
+        "0 0 0 1 K 0 1 1 -0.1 k 4 4 8 6 re f",
+        "0 1 1 k",
+        "1 0 0 rg 4 4 8 6 re f 0 0 1 true k",
+        "BT 0 0 1 1.01 k ET",
+        "/DeviceCMYK CS 0 1 1 SC",
+        "/DeviceCMYK cs BT 0 0 0 2 scn ET",
+        "/DeviceRGB CS 0 0 0 1 SCN",
+        "/Inks cs 1 0 1 /Bad scn",
+        "/Loop CS 4 4 8 6 re S",
+        "/Missing cs 4 4 8 6 re f",
+        "BT /Pattern CS ET",
         "0 G 0 0 0 1 K /Missing Do",
         "q 16 0 0 12 8 3 cm /I Do Q 2 G",
         "q 12 6 8 9 re W n q 16 0 0 12 8 3 cm /I Do Q Q 0 0 2 RG",
         "0 G Q",
         "0 0 0 1 K /Bad gs",
-        "0 0 0 RG /DeviceCMYK cs",
+        "0 0 0 RG /DeviceCMYK 1 cs",
         "0.5 G 0.5 0.5 0.5 RG 0 0 0 0 K /A scn",
-        "0 0 0 RG q 4 4 8 6 re f Q 0 0 0 1 K B"
+        "0 0 0 RG q 4 4 8 6 re f Q 0 0 0 1 K 1 B"
     };
     for(const char *ops:bad)
     for(int dpi:{72,96,144}) {
@@ -240,9 +275,28 @@ static int negative()
     return EXIT_SUCCESS;
 }
 
+static int cmyk_opacity()
+{
+    // Two disjoint, pixel-aligned rectangles with the same CMYK color.
+    // The first uses ca=1/4, the second is a line with CA=1/2.
+    std::vector<unsigned char> rgba;
+    CHECK(render(original("/Half gs 1 .25 0 .25 k 4 4 8 2 re f "
+                          "BT 1 .25 0 .25 K ET 2 w 4 9 m 12 9 l S",
+                          false,4,0),4,0,72,rgba,true)==EXIT_SUCCESS);
+    for(size_t y=0;y<24u;++y)for(size_t x=0;x<32u;++x) {
+        const auto *pixel=rgba.data()+4u*(32u*y+x);
+        const unsigned alpha=(x<4u || x>=12u)?0u:
+            (y>=18u && y<20u)?64u:(y>=14u && y<16u)?128u:0u;
+        CHECK(pixel[0]==0u && pixel[1]==(alpha?128u:0u) &&
+              pixel[2]==(alpha?191u:0u) && pixel[3]==alpha);
+    }
+    return EXIT_SUCCESS;
+}
+
 int main()
 {
     CHECK(positive()==EXIT_SUCCESS);
     CHECK(negative()==EXIT_SUCCESS);
+    CHECK(cmyk_opacity()==EXIT_SUCCESS);
     return EXIT_SUCCESS;
 }

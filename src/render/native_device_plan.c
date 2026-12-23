@@ -231,10 +231,23 @@ static double qp_decimal_to_double(qp_fixed_decimal value)
     return value.negative ? -number : number;
 }
 
+/* A binary32 coordinate times a binary32 DPI is exact in binary64.
+ * Round the two endpoints separately to keep adjacent tiles on one grid. */
+static int qp_region_axis(float start,float end,float dpi,int *origin,size_t *length)
+{
+    const double first=floor((double)start*dpi/72.0);
+    const double last=ceil((double)end*dpi/72.0);
+    const double limit=(double)QUANTAPDF_NATIVE_DEVICE_MAX_AXIS;
+    if(!(first>=-limit && last<=limit && first<last && last-first<=limit))return 0;
+    *origin=(int)first;
+    *length=(size_t)(last-first);
+    return 1;
+}
+
 static quantapdf_status qp_device_plan_create(
     const char *media_ascii, const char *crop_ascii, const char *unit_ascii,
     int rotation, float dpi, size_t max_pixels,
-    unsigned mode, quantapdf_native_device_plan *out)
+    unsigned mode, const quantapdf_rect *region, quantapdf_native_device_plan *out)
 {
     qp_fixed_decimal media[4] = {{0}}, crop[4] = {{0}}, unit = {0};
     qp_exact_span x = {0}, y = {0}, temporary;
@@ -258,20 +271,23 @@ static quantapdf_status qp_device_plan_create(
         !qp_contained_box(media, crop))
         return QUANTAPDF_ERROR_UNSUPPORTED;
     rate=qp_dpi_exact(dpi);
-    if(!qp_span(crop[0],crop[2],unit,rate,max_pixels,&x) ||
-       !qp_span(crop[1],crop[3],unit,rate,max_pixels,&y))
+    const size_t axis_limit=region || max_pixels>QUANTAPDF_NATIVE_DEVICE_MAX_AXIS?
+        QUANTAPDF_NATIVE_DEVICE_MAX_AXIS:max_pixels;
+    if(!qp_span(crop[0],crop[2],unit,rate,axis_limit,&x) ||
+       !qp_span(crop[1],crop[3],unit,rate,axis_limit,&y))
         return QUANTAPDF_ERROR_UNSUPPORTED;
     if (rotation == 90 || rotation == 270) {
         temporary = x; x = y; y = temporary;
     }
-    if (x.pixels > (uint64_t)max_pixels || y.pixels > (uint64_t)max_pixels ||
-        x.pixels > (uint64_t)max_pixels / y.pixels ||
-        x.pixels > (uint64_t)SIZE_MAX / UINT64_C(4) ||
-        y.pixels > (uint64_t)SIZE_MAX / (x.pixels * UINT64_C(4)))
+    result.page_width=result.width=(size_t)x.pixels;
+    result.page_height=result.height=(size_t)y.pixels;
+    if (region!=NULL &&
+        (!qp_region_axis(region->x0,region->x1,dpi,&result.origin_x,&result.width) ||
+         !qp_region_axis(region->y0,region->y1,dpi,&result.origin_y,&result.height)))
         return QUANTAPDF_ERROR_UNSUPPORTED;
-
-    result.width = (size_t)x.pixels;
-    result.height = (size_t)y.pixels;
+    if (result.width > max_pixels/result.height ||
+        result.width > SIZE_MAX/4u/result.height)
+        return QUANTAPDF_ERROR_UNSUPPORTED;
     result.sample_width = mode == QUANTAPDF_NATIVE_DEVICE_PHYSICAL_V1 ?
         (size_t)x.samples : result.width * 4u;
     result.sample_height = mode == QUANTAPDF_NATIVE_DEVICE_PHYSICAL_V1 ?
@@ -347,7 +363,7 @@ quantapdf_status quantapdf_native_device_plan_create(
     quantapdf_native_device_plan *out)
 {
     return qp_device_plan_create(media_ascii, crop_ascii, unit_ascii,
-        rotation, dpi, max_pixels, QUANTAPDF_NATIVE_DEVICE_FIT_V1, out);
+        rotation, dpi, max_pixels, QUANTAPDF_NATIVE_DEVICE_FIT_V1, NULL, out);
 }
 
 quantapdf_status quantapdf_native_device_plan_create_physical(
@@ -356,5 +372,13 @@ quantapdf_status quantapdf_native_device_plan_create_physical(
     quantapdf_native_device_plan *out)
 {
     return qp_device_plan_create(media_ascii, crop_ascii, unit_ascii,
-        rotation, dpi, max_pixels, QUANTAPDF_NATIVE_DEVICE_PHYSICAL_V1, out);
+        rotation, dpi, max_pixels, QUANTAPDF_NATIVE_DEVICE_PHYSICAL_V1, NULL, out);
+}
+
+quantapdf_status quantapdf_native_device_plan_create_scene(
+    const char *canvas, float dpi, const quantapdf_rect *region, size_t max_pixels,
+    quantapdf_native_device_plan *out)
+{
+    return qp_device_plan_create(canvas,canvas,"1",0,dpi,max_pixels,
+        QUANTAPDF_NATIVE_DEVICE_PHYSICAL_V1,region,out);
 }

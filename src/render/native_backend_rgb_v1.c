@@ -1,4 +1,5 @@
 #include "render/native_backend_rgb_v1.h"
+#include "render/native_device_plan.h"
 
 #include <limits.h>
 #include <stdint.h>
@@ -30,7 +31,7 @@ quantapdf_status quantapdf_native_rgba_to_backend_rgb_v1(
         return QUANTAPDF_ERROR_UNSUPPORTED;
 
     pixels = rgba->width * rgba->height;
-    if (pixels > max_pixels || pixels > (size_t)1048576u ||
+    if (pixels > max_pixels || pixels > QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS ||
         rgba->width > SIZE_MAX / 4u)
         return QUANTAPDF_ERROR_UNSUPPORTED;
 

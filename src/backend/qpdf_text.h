@@ -4,32 +4,36 @@
 #include <quantapdf/quantapdf.h>
 
 #ifdef __cplusplus
+#include "qpdf_device_color.h"
 #include <qpdf/QPDFObjectHandle.hh>
 #include <array>
 #include <memory>
 #include <string>
 #include <vector>
+struct quantapdf_qpdf_paint_index;
 namespace quantapdf::detail {
 struct source_outline_glyph { std::vector<quantapdf_composer_path_command> commands; };
 struct source_outline_paint {
     std::vector<source_outline_glyph> glyphs; uint32_t argb;
     bool merge_glyph_coverage;
 };
-inline std::array<double,3> source_rgb_channels(uint32_t argb)
-{
-    return {static_cast<double>((argb>>16u)&255u)/255,
-            static_cast<double>((argb>>8u)&255u)/255,
-            static_cast<double>(argb&255u)/255};
-}
+struct source_stroke_state {
+    device_color color;
+    double width=1.0,miter=10.0,opacity=1.0;
+    int cap=0,join=0;
+    std::vector<float> dash;
+    float phase=0.0f;
+};
 struct source_text_seed {
     std::array<double,6> ctm;
-    uint32_t argb;
+    device_color fill;
     /* Frozen Clip and alpha-group coverage at the original BT handoff.
      * Ordinary extraction leaves both identities zero. */
     quantapdf_composer_clip_id clip_id=0u,mask_clip_id=0u;
     double opacity=1.0;
     quantapdf_composer_blend_mode blend=QUANTAPDF_COMPOSER_BLEND_NORMAL;
     bool text_knockout=true;
+    source_stroke_state pen{};
 };
 /* Page-scene callbacks on the original qpdf token stream. Fonts and
  * contours use the existing interpreter; qpdf/font owners do not escape. */
@@ -37,17 +41,32 @@ struct source_mixed_callbacks {
     void *user=nullptr;
     quantapdf_status (*on_text)(void*,quantapdf_composer_clip_id,quantapdf_composer_clip_id,
         double,quantapdf_composer_blend_mode)=nullptr;
-    quantapdf_status (*on_image)(void*,QPDFObjectHandle,
+    // A Form invokes the same interpreter with a fresh graphics stack.
+    // Each resource lookup uses the dictionary of the invoking stream.
+    quantapdf_status (*on_image)(void*,QPDFObjectHandle resources,QPDFObjectHandle,
         const std::array<double,6>&,const std::array<double,3>&,
         quantapdf_composer_clip_id,quantapdf_composer_clip_id,double,quantapdf_composer_blend_mode)=nullptr;
-    quantapdf_status (*on_gs)(void*,QPDFObjectHandle,const std::array<double,6>&,
-        quantapdf_composer_clip_id*,double*,quantapdf_composer_blend_mode*,bool*)=nullptr;
+    quantapdf_status (*on_gs)(void*,QPDFObjectHandle resources,QPDFObjectHandle,const std::array<double,6>&,
+        quantapdf_composer_clip_id*,double*,double*,quantapdf_composer_blend_mode*,bool*)=nullptr;
     /* Ordinary page paths retain one owner across BT. Operands are passed
      * directly once; the page reader freezes the supplied current state and
      * checks that BT does not enter an unfinished path object. */
-    quantapdf_status (*on_path)(void*,const std::string&,
-        const std::vector<QPDFObjectHandle>&,source_text_seed,
+    quantapdf_status (*on_path)(void*,QPDFObjectHandle resources,const std::string&,
+        const std::vector<QPDFObjectHandle>&,source_text_seed&,
         quantapdf_composer_clip_id *after)=nullptr;
+    quantapdf_status (*on_form)(void*,QPDFObjectHandle dict,QPDFObjectHandle& resources,
+        std::array<double,6>& ctm,quantapdf_composer_clip_id& clip)=nullptr;
+    quantapdf_status (*on_form_size)(void*,size_t)=nullptr;
+    quantapdf_status (*on_boundary)(void*)=nullptr;
+    // ET transfers the compound path to the page, intersecting the current Clip.
+    quantapdf_status (*on_text_clip)(void*,std::vector<quantapdf_composer_path_command>&&,
+        quantapdf_composer_clip_id&)=nullptr;
+    quantapdf_status (*on_text_stroke)(void*,std::vector<quantapdf_composer_path_command>&&,
+        const std::array<double,6>&,const source_stroke_state&,quantapdf_composer_clip_id,
+        quantapdf_composer_clip_id,quantapdf_composer_blend_mode)=nullptr;
+    void (*on_knockout)(void*,size_t count)=nullptr;
+    quantapdf_qpdf_paint_index *form_index=nullptr;
+    size_t (*paint_count)(void*)=nullptr;
 };
 /* Reuses the existing observation interpreter on the SAME token callback
  * stream. It never parses/reopens source bytes or returns font/QPDF owners.
@@ -61,6 +80,7 @@ class source_text_outlines {
 public:
     virtual ~source_text_outlines()=default;
     virtual quantapdf_status consume(QPDFObjectHandle)=0;
+    virtual quantapdf_status draw_form(QPDFObjectHandle)=0;
     virtual quantapdf_status finish()=0;
     virtual const std::vector<source_outline_paint>& paints() const=0;
 };

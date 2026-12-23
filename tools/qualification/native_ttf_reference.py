@@ -23,13 +23,21 @@ FONT = ROOT / 'tests/fixtures/fonts/Roboto-Regular.ttf'
 SHA = '56a45233d29f11b4dfb86d248e921939d115778f87325e7ae8cc108383d6664d'
 
 class Pen(BasePen):
-    def __init__(self, glyphs, x, y, em, height=64):
+    def __init__(self, glyphs, x, y, em, height=64, matrix=None):
         super().__init__(glyphs)
         self.x, self.y, self.em = D(x), D(y), D(em)
         self.height = D(height)
+        self.matrix = matrix
         self.edges = []
     def point(self, p):
-        return self.x + D(p[0])*24/self.em, self.height-self.y-D(p[1])*24/self.em
+        x, y = self.x + D(p[0])*24/self.em, self.y + D(p[1])*24/self.em
+        if self.matrix:
+            a,b,c,d,e,f = self.matrix
+            # Project independently in Decimal, then round each PDF user
+            # coordinate once to binary64 before the page's Y inversion.
+            # The 0.1 shear puts samples exactly on decimal (not binary) edges.
+            x,y = D.from_float(float(a*x+c*y+e)),D.from_float(float(b*x+d*y+f))
+        return x,self.height-y
     def _moveTo(self, p):
         self.current = self.first = self.point(p)
     def _lineTo(self, p):
@@ -101,7 +109,16 @@ def fixture(case, font, height=64):
         yield from fixture('hello',font);yield rect('1','1','2','2',(0,0,0));return
     widths = {c: (font['hmtx'][font.getBestCmap()[ord(c)]][0]*1000+
                   font['head'].unitsPerEm//2)//font['head'].unitsPerEm for c in 'Heloé'}
-    if case == 'layers':
+    matrix = None
+    if case in ('shear', 'negative'):
+        shows = [('H', D(0), D(0), (0, 0, 0))]
+        matrix = (1,D('.1'),0,1,12,20) if case == 'shear' else (-1,0,0,-1,12,20)
+    elif case == 'affine':
+        # 85% horizontal scale and a 2pt rise in text space, followed
+        # by the independently composed text and placement matrices.
+        shows = [('Hello', D(0), D(2), (0, 0, 0))]
+        matrix = (D('.85'),D('.265625'),D('.25'),D('1.0625'),30,22)
+    elif case == 'layers':
         shows = [('eo', D(18), D(20), (255, 0, 0)),
                  ('é', D(24), D(20), (0, 0, 255)),
                  ('H', D(28), D(20), (0, 0, 0))]
@@ -112,11 +129,11 @@ def fixture(case, font, height=64):
     glyphs = font.getGlyphSet()
     for text, x, y, color in shows:
         for i, c in enumerate(text):
-            if case == 'tj' and i == 2:
+            if case in ('tj','affine') and i == 2:
                 x -= D('2.88')
-            if case == 'tj' and i == 3:
+            if case in ('tj','affine') and i == 3:
                 x += D('2.88')
-            pen = Pen(glyphs, x, y, font['head'].unitsPerEm, height)
+            pen = Pen(glyphs, x, y, font['head'].unitsPerEm, height, matrix)
             glyphs[font.getBestCmap()[ord(c)]].draw(pen)
             yield pen.edges, color
             x += D(widths[c])*24/1000
@@ -174,11 +191,24 @@ def render(case, dpi, font, rotation=0):
     wp, hp = (original_h, original_w) if rotation in (90, 270) else (original_w, original_h)
     width = int((wp*dpi/72).to_integral_value(rounding=ROUND_CEILING))
     height = int((hp*dpi/72).to_integral_value(rounding=ROUND_CEILING))
-    pixels = bytearray([255])*(width*height*4)
-    for edges, color in fixture(case, font, original_h):
+    transparent = case in ('affine-alpha', 'affine-clip-alpha')
+    pixels = bytearray([0 if transparent else 255])*(width*height*4)
+    if case in ('affine-clip', 'affine-clip-alpha'):
+        # ET applies nonzero winding once across all the original contours.
+        path = [edge for edges,_ in fixture('affine',font,original_h) for edge in edges]
+        paints = [(path, (0,0,0))]
+    else:
+        paints = fixture('affine' if transparent else case, font, original_h)
+    for edges, color in paints:
         oriented = list(turned_edges(edges, rotation, original_w, original_h)) if rotation else edges
         for i, mask in enumerate(sample_mask(oriented, dpi, wp, hp)):
             n = mask.bit_count()
+            if transparent:
+                # Each black glyph blends separately. Overlap and half
+                # coverage rule out inverting an already rounded white image.
+                assert color == (0,0,0)
+                pixels[4*i+3] = (255*n+pixels[4*i+3]*(16-n)+8)//16
+                continue
             for ch in range(3):
                 pixels[4*i+ch] = (color[ch]*n+pixels[4*i+ch]*(16-n)+8)//16
     return pixels
@@ -188,7 +218,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output-dir', type=Path, required=True)
     cases = ('hello', 'layers', 'tj', 'fringe', 'mixed', 'reverse', 'background', 'late')
-    parser.add_argument('--case', action='append', choices=cases+('decimal','decimal-shapes'))
+    parser.add_argument('--case', action='append', choices=cases+(
+        'decimal','decimal-shapes','shear','negative','affine','affine-alpha',
+        'affine-clip','affine-clip-alpha'))
     def binary32_dpi(value):
         number = struct.unpack('f', struct.pack('f', float(value)))[0]
         if not math.isfinite(number) or number <= 0:

@@ -33,7 +33,38 @@ typedef struct quantapdf_qpdf_page_limits {
 quantapdf_status quantapdf_qpdf_page_to_ir(
     quantapdf_qpdf_document *document,size_t page_index,
     const quantapdf_qpdf_page_limits *limits,quantapdf_ir *out_ir);
+/* Borrow the edit. The caller owns the IR and the independent index.
+ * The index contains only numeric occurrence and parent references. */
+struct quantapdf_qpdf_edit;
+typedef struct quantapdf_qpdf_paint_index quantapdf_qpdf_paint_index;
+quantapdf_status quantapdf_qpdf_edit_page_to_ir(
+    struct quantapdf_qpdf_edit *edit,int page_index,
+    const quantapdf_qpdf_page_limits *limits,quantapdf_ir *out_ir,
+    int nested,quantapdf_qpdf_paint_index **out_index);
+void quantapdf_qpdf_paint_path(const quantapdf_qpdf_paint_index *index,
+    size_t operation,quantapdf_page_object_path *out_path);
+void quantapdf_qpdf_drop_paint_index(quantapdf_qpdf_paint_index *index);
 #ifdef __cplusplus
 }
+#include <memory>
+#include <vector>
+class QPDFObjectHandle;
+inline constexpr size_t quantapdf_edit_max_bytes=8u*1024u*1024u;
+inline constexpr int quantapdf_edit_max_streams=1024;
+
+/* A single operator can append several IR paints. The parent links share
+ * one prefix for all paints belonging to the same Form invocation. */
+struct quantapdf_qpdf_paint_index {
+    struct owner {size_t index,parent;};
+    virtual ~quantapdf_qpdf_paint_index()=default;
+    virtual void observe(QPDFObjectHandle token,size_t paints)=0;
+    virtual void enter(QPDFObjectHandle resources)=0;
+    virtual void leave()=0;
+    virtual void finish()=0;
+    std::vector<owner> owners,parents;
+    bool nested=false;
+};
+std::unique_ptr<quantapdf_qpdf_paint_index> quantapdf_qpdf_make_paint_index(
+    QPDFObjectHandle resources);
 #endif
 #endif

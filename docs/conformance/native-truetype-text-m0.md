@@ -8,6 +8,13 @@ substitution, font bytecode execution, provider image or fallback renderer.
 
 ## Qualified scope and limits
 
+This table records the original M0 scope. Current
+[horizontal CMaps](../native-sdk.md#horizontal-cmaps) also support mixed
+code lengths and glyph rendering without ToUnicode. The current
+[transformed text support](../native-sdk.md#transformed-text) and
+[text rendering modes](../native-sdk.md#text-rendering-modes) extend the
+matrix, signed-scale, stroke and clipping cases beyond this baseline.
+
 | Part | Initial scope |
 | --- | --- |
 | Page | Text only; integer, zero-origin full MediaBox; Rotate 0; UserUnit 1 |
@@ -78,7 +85,7 @@ public ABI or external-corpus provenance records are added or changed.
 
 Full exact-HEAD cross-platform CI evidence is recorded on the draft PR.
 
-## Still unsupported
+## Outside the original M0 coverage
 
 Mixed text/path/image pages; nonembedded/Base14, Type1, CFF/CFF2, simple
 TrueType font encodings, vertical writing, point-attached composites,

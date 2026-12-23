@@ -106,14 +106,34 @@ static std::string composer_ttf_original(bool glyph_run=false,bool cycle=false)
  * touch the original Hello/accent outlines, so their sample grid is analytic. */
 static std::vector<unsigned char> native_ttf_expanded_expected(int mode,unsigned dpi)
 {
+    if(mode==19 || mode==20)return native_page_text::reference(mode==19?"shear":"negative",dpi);
     if(mode==25) {
         // 96 DPI has a fractional page extent: original Rotate moves the
         // sample lattice before ceil, so a rotated old Bitmap is incorrect.
-        return native_page_text::hello(dpi,90u);
+        return native_page_text::reference("hello",dpi,90u);
     }
     const size_t width=mode==26?(257u*dpi+143u)/144u:(128u*dpi+71u)/72u;
     const size_t height=(64u*dpi+71u)/72u;
     std::vector<unsigned char> out(width*height*3u,255u);
+    if(mode==10) {
+        // Roboto H at (12,20), 24pt. A one-point miter stroke is the
+        // difference between the expanded and inset stems and crossbar.
+        const auto inside=[](double x,double y,double pad) {
+            if(x<13.98046875-pad || x>=27.09375+pad ||
+               y<26.9375-pad || y>=44+pad)return false;
+            return x<16.23046875+pad || x>=24.83203125-pad ||
+                (y>=34.2734375-pad && y<36.11328125+pad);
+        };
+        for(size_t y=0;y<height;++y)for(size_t x=0;x<width;++x) {
+            unsigned n=0;
+            for(unsigned sy=0;sy<4;++sy)for(unsigned sx=0;sx<4;++sx) {
+                const double xx=(8*x+2*sx+1)*9.0/dpi,yy=(8*y+2*sy+1)*9.0/dpi;
+                n+=inside(xx,yy,.5) && !inside(xx,yy,-.5);
+            }
+            std::fill_n(out.data()+3*(y*width+x),3,static_cast<unsigned char>((255*(16-n)+8)/16));
+        }
+        return out;
+    }
     if(mode==26) {
         const size_t old_width=(128u*dpi+71u)/72u;
         const auto path=std::filesystem::path(__FILE__).parent_path()/"goldens"/
@@ -172,10 +192,10 @@ static std::vector<unsigned char> native_ttf_expanded_expected(int mode,unsigned
         }
         return out;
     }
-    if(mode==35 || mode==40 || mode==43 || mode==45) {
+    if(mode==35 || mode==38 || mode==40 || mode==41 || mode==43 || mode==45) {
         const auto path=std::filesystem::path(__FILE__).parent_path()/"goldens"/
-            ((mode==35 || mode==40?"roboto-mixed-":"roboto-hello-")+std::to_string(dpi)+
-             (mode==35 || mode==40?"-m1.rgba":"-m0.rgba"));
+            ((mode==35 || mode==38 || mode==40?"roboto-mixed-":"roboto-hello-")+std::to_string(dpi)+
+             (mode==35 || mode==38 || mode==40?"-m1.rgba":"-m0.rgba"));
         std::ifstream file(path,std::ios::binary);const std::vector<unsigned char> rgba{std::istreambuf_iterator<char>(file),{}};
         if(rgba.size()!=width*height*4u)throw std::runtime_error("missing original mixed golden");
         for(size_t i=0u;i<width*height;++i)std::memcpy(out.data()+3u*i,rgba.data()+4u*i,3u);
@@ -220,13 +240,23 @@ static std::vector<unsigned char> native_ttf_expanded_expected(int mode,unsigned
             }
         }
     }
-    if(mode==40 || mode==43 || mode==45) {
+    if(mode==38 || mode==40 || mode==41 || mode==43 || mode==45) {
         for(size_t y=0u;y<height;++y)for(size_t x=0u;x<width;++x) {
             unsigned hits=0u;const uint64_t unit=8u*dpi;
             for(unsigned sy=0u;sy<4u;++sy)for(unsigned sx=0u;sx<4u;++sx) {
                 const uint64_t xx=(uint64_t(x)*8u+2u*sx+1u)*72u;
                 const uint64_t yy=(uint64_t(y)*8u+2u*sy+1u)*72u;
-                hits+=unsigned(yy>=61u*unit && yy<63u*unit && (mode==43?
+                if(mode==38) {
+                    // A one-point miter stroke around the original 2x2 rect.
+                    const bool outer=2u*xx>=unit && 2u*xx<7u*unit &&
+                        2u*yy>=121u*unit && 2u*yy<127u*unit;
+                    const bool inner=2u*xx>=3u*unit && 2u*xx<5u*unit &&
+                        2u*yy>=123u*unit && 2u*yy<125u*unit;
+                    hits+=unsigned(outer && !inner);
+                } else if(mode==41) {
+                    hits+=unsigned(xx>=unit && xx<3u*unit &&
+                        4u*yy+xx>=244u*unit && 4u*yy+xx<252u*unit);
+                } else hits+=unsigned(yy>=61u*unit && yy<63u*unit && (mode==43?
                     xx>=unit && xx<3u*unit:
                     2u*xx+yy>=65u*unit && 2u*xx+57u*unit<yy));
             }
@@ -248,7 +278,10 @@ static int native_ttf_public_cases(const std::string& filename,int first=0,int l
     /* Each positive is a fresh ORIGINAL; this restores real text observation
      * coverage in the existing native-only public target as well. */
     for(int mode=first;mode<=last;++mode) {
-        const bool positive=mode<=9 || mode==11 || (mode>=32 && mode<=34) || mode==37 || mode==44 || mode==49 || mode==22 || mode==23 || mode==24 || mode==25 || mode==26 || mode==35 || mode==40 || mode==43 || mode==45 || mode==46 || mode==47 || mode==48;
+        const bool expanded=mode==10 || mode==19 || mode==20 || mode==22 || mode==23 || mode==25 || mode==26 ||
+            mode==35 || mode==38 || mode==40 || mode==41 || mode==43 || (mode>=45 && mode<=48);
+        const bool positive=expanded || mode<=9 || mode==11 || mode==24 || mode==29 || (mode>=32 && mode<=34) ||
+            mode==37 || mode==44 || mode==49;
         const auto original=(mode==44 || mode==49)?composer_ttf_original(mode==49):native_ttf_fixture(mode);
         const char *text_value=(mode==49 || mode==24)?"H":"Hello";
         CHECK(write_native_ttf_pdf(filename,original));
@@ -257,6 +290,12 @@ static int native_ttf_public_cases(const std::string& filename,int first=0,int l
         CHECK(std::remove(filename.c_str())==0);
         OK(quantapdf_load_page(doc,0,&page));
         quantapdf_text_page *text=nullptr;
+        if(mode==29) {
+            // A valid Identity-H glyph program renders without ToUnicode.
+            char *utf8=nullptr;size_t size=1;
+            CHECK(quantapdf_extract_text(page,&utf8,&size)==QUANTAPDF_ERROR_UNSUPPORTED && !utf8 && !size);
+            CHECK(quantapdf_extract_structured_text(page,&text)==QUANTAPDF_ERROR_UNSUPPORTED && !text);
+        }
         if(mode==0 || mode==4 || mode==44 || mode==49) {
             char *utf8=nullptr;size_t size=0u;
             OK(quantapdf_extract_text(page,&utf8,&size));
@@ -291,9 +330,14 @@ static int native_ttf_public_cases(const std::string& filename,int first=0,int l
             OK(quantapdf_bitmap_data(bitmap,&pixels,&n));
             CHECK(w==(mode==25?(64*dpi+71)/72:mode==26?(257*dpi+143)/144:(128*dpi+71)/72) &&
                 h==(mode==25?(128*dpi+71)/72:(64*dpi+71)/72) && stride==w*3 && components==3 && n==(size_t)stride*(size_t)h);
-            if(mode==22 || mode==23 || mode==25 || mode==26 || mode==35 || mode==40 || mode==43 || mode==45 || mode==46 || mode==47 || mode==48) {
+            if(expanded) {
                 const auto expected=native_ttf_expanded_expected(mode,unsigned(dpi));
-                CHECK(expected.size()==n && std::memcmp(pixels,expected.data(),n)==0);
+                CHECK(expected.size()==n);
+                for(size_t i=0;i<n;++i)if(pixels[i]!=expected[i]) {
+                    std::fprintf(stderr,"TTF mode=%d dpi=%d (%zu,%zu) byte %zu: %u expected %u\n",
+                        mode,dpi,(i/3u)%w,i/stride,i,unsigned(pixels[i]),unsigned(expected[i]));
+                    return EXIT_FAILURE;
+                }
             } else if(mode==3 || mode==24) {for(size_t i=0u;i<n;++i)CHECK(pixels[i]==255u);}
             else {
                 const char *name=mode==11?"late":(mode==32 || mode==37)?"mixed":mode==33?"reverse":(mode==34 || mode==44 || mode==49)?"background":mode==1?"layers":mode==2?"tj":mode==5?"fringe":"hello";

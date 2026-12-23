@@ -1,11 +1,9 @@
 # Native structured text and search
 
-`quantapdf_extract_structured_text` now shares the bounded source-font,
-ToUnicode, text-state and Form interpreter used by
-[plain text](native-text.md). It returns the existing detached text snapshot;
-search uses that snapshot alone. Neither operation opens PDFium. The old
-PDFium structured-text entry point, character collector and text-page calls
-are deleted. Rendering remains the production PDFium caller.
+`quantapdf_extract_structured_text` shares the bounded source-font, Encoding,
+ToUnicode, text-state and Form interpreter used by [plain text](native-text.md).
+Search uses the detached text snapshot. With an embedded horizontal CMap the
+CID determines the cell width and the original code selects the Unicode text.
 
 ## Geometry and style contract
 
@@ -65,6 +63,10 @@ indices and geometry are copied; the snapshot retains only its existing
 context owner, never a source page, QPDF object or renderer handle.
 
 ## Evidence
+
+`quantapdf.native_cjk` checks the extracted UTF-8 for mixed-length codes,
+then checks search quads after dropping the document and page. Its page
+and Form fixtures use independent character codes, CIDs and glyph indices.
 
 The production-source no-PDFium executable includes independent numeric
 cell/search goldens for all four page rotations with CropBox/UserUnit,

@@ -23,7 +23,7 @@ static std::string opened_document_fixture(bool encrypted)
     const char *contents[]={"1 0 0 rg 0 0 12 9 re f",
         "q 12 0 0 9 0 0 cm /I Do Q",
         "1 0 0 rg 0 0 12 9 re f q 12 0 0 9 0 0 cm /Missing Do Q",
-        "1 0 0 rg 0 0 12 9 re f 0 0 12 9 re S"};
+        "1 0 0 rg 0 0 12 9 re f 0 0 12 9 re 1 S"};
     std::vector<Obj> pages;
     for(const auto *content:contents) {
         auto page=pdf->makeIndirectObject(Obj::parse("<< /Type /Page >>"));

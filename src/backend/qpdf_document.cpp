@@ -6678,6 +6678,26 @@ extern "C" quantapdf_status quantapdf_qpdf_edit_begin(
     }
 }
 
+quantapdf_status quantapdf_qpdf_borrow_edit(
+    quantapdf_qpdf_edit *edit,QPDF **pdf) noexcept
+{
+    if (edit->rollback_failed)
+        return QUANTAPDF_ERROR_STATE;
+    *pdf = edit->pdf.get();
+    return QUANTAPDF_OK;
+}
+
+extern "C" quantapdf_status quantapdf_qpdf_edit_content(
+    quantapdf_qpdf_edit *edit, int page_index,
+    const quantapdf_backend_content_request *request)
+{
+    QPDF *pdf;
+    auto status = quantapdf_qpdf_borrow_edit(edit, &pdf);
+    if (status != QUANTAPDF_OK)
+        return status;
+    return quantapdf_qpdf_page_content(*pdf, page_index, *request);
+}
+
 extern "C" quantapdf_status quantapdf_qpdf_edit_snapshot(
     quantapdf_qpdf_edit *edit,
     int *test_fault,

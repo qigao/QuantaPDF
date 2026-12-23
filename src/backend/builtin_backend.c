@@ -478,7 +478,14 @@ static void builtin_edit_drop(
     quantapdf_qpdf_edit_drop(edit);
 }
 
+static quantapdf_status builtin_edit_content(
+    void *edit, int page_index, const quantapdf_backend_content_request *request)
+{
+    return quantapdf_qpdf_edit_content(edit, page_index, request);
+}
+
 static const quantapdf_backend_edit_ops builtin_edit_ops = {
+    .content = builtin_edit_content,
     .snapshot = builtin_edit_snapshot,
     .form_snapshot = builtin_edit_form_snapshot,
     .form_ref_at = builtin_edit_form_ref_at,

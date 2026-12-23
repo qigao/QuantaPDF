@@ -3,7 +3,7 @@
  * One 12-page document owns shared indirect Image and /Resources objects.
  * Pages resolve nearest inherited or locally overridden /XObject entries;
  * broken dictionaries, unresolved names, invalid image entries, default
- * color-space overrides, and late unsupported Text all refuse atomically.
+ * color-space overrides, and late unsupported MP all refuse atomically.
  *
  * The production Source V10 and sole Native C11 renderer are unchanged. */
 #include <quantapdf/quantapdf.h>
@@ -91,7 +91,7 @@ static std::string source_pdf()
         "q 16 0 0 12 0 0 cm /Missing Do Q ", /* 3 missing name */
         draw,                               /* 4 local empty /XObject */
         clipped,                            /* 5 nested green */
-        clipped+" BT 1 Tr ET",                    /* 6 late unsupported Text */
+        clipped+" BT /Span MP ET",                    /* 6 late unsupported MP */
         draw,                               /* 7 nested green full page */
         draw,                               /* 8 /Resources is Integer */
         draw,                               /* 9 /XObject is Integer */

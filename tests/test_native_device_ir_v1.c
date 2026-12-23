@@ -96,7 +96,20 @@ static int prepared_contracts(quantapdf_ir *ir,
         const unsigned char *pixel=a.pixels+4u*(y*9u+x);
         CHECK(pixel[0]==(x<4u && y<4u?0u:255u) && pixel[1]==pixel[0] && pixel[2]==255u && pixel[3]==255u);
     }
-    quantapdf_ir_raster_image_dispose(&a);device.dpi=96.0f;
+    quantapdf_ir_raster_image_dispose(&a);
+
+    /* Preparation snapshots both the window and its transparent canvas. */
+    device.dpi=72.0f;
+    device.clip_enabled=device.alpha=1;
+    device.clip=(quantapdf_rect){-1,-1,5,5};
+    OK(quantapdf_native_prepare_page_v1(ir,raster,&device,&plan));
+    memset(&device,0,sizeof(device));
+    device.dpi=96.0f;
+    OK(quantapdf_native_execute_page_v1(&plan,&receipt,&a));
+    CHECK(receipt.output_bytes==144u && a.width==6u && a.height==6u);
+    for(size_t y=0;y<6u;++y)for(size_t x=0;x<6u;++x)
+        CHECK(at(&a,x,y)==(x>=1u && x<=4u && y>=1u && y<=4u?UINT32_C(0x0000ffff):0u));
+    quantapdf_ir_raster_image_dispose(&a);
 
     memset(clips,0,sizeof(clips));memset(gs,0,sizeof(gs));
     for(size_t i=0u;i<2u;++i) {
@@ -716,6 +729,154 @@ static int correlated_glyph_clip_contracts(void)
     return EXIT_SUCCESS;
 }
 
+static int refuse_stroke_scratch(void *owner,size_t bytes)
+{
+    if(bytes!=quantapdf_ir_stroke_scratch_bytes_v1())return 0;
+    ++*(int *)owner;
+    return 1;
+}
+
+static int scene_stroke_contracts(const quantapdf_ir *fixture)
+{
+    quantapdf_ir ir=*fixture;
+    quantapdf_composer_operation ops[2]={fixture->operations[0],fixture->operations[0]};
+    quantapdf_composer_path_command commands[4]={{0}};
+    quantapdf_ir_raster_scoped_mixed_v5_limits limits={512u,2u,64u,8000000u,1u,128u};
+    quantapdf_native_page_device device={0};
+    quantapdf_native_prepared_page_v1 plan;
+    quantapdf_native_execution_receipt_v1 receipt;
+    quantapdf_ir_raster_image out={0};
+    float dash[]={2,2};
+    int refused=0;
+    ir.operations=ops;ir.operation_count=2u;
+    device.dpi=144.0f;device.alpha=1;
+    for(size_t i=0;i<2u;++i) {
+        quantapdf_composer_path_operation *path=&ops[i].value.path;
+        path->commands=commands+2u*i;path->command_count=2u;
+        path->commands[0].kind=QUANTAPDF_COMPOSER_PATH_MOVE_TO;
+        path->commands[1].kind=QUANTAPDF_COMPOSER_PATH_LINE_TO;
+        path->commands[0].point1=(quantapdf_point){0.0,2.25+3.0*i};
+        path->commands[1].point1=(quantapdf_point){8.0,2.25+3.0*i};
+        path->options.fill=0;path->options.stroke=1;
+        path->options.stroke_width=0.0f;path->options.miter_limit=10.0f;
+        path->options.stroke_argb=UINT32_C(0xffff0000);
+    }
+    ops[1].value.path.dash_lengths=dash;ops[1].value.path.dash_count=2u;
+    OK(quantapdf_native_prepare_page_v1(&ir,&limits,&device,&plan));
+    CHECK(plan.route==QP_NATIVE_PREPARED_SCENE);
+    OK(quantapdf_native_execute_page_v1(&plan,&receipt,&out));
+    CHECK(out.width==16u && out.height==16u && receipt.compiled_edges==12u);
+    for(size_t y=0u;y<16u;++y)for(size_t x=0u;x<16u;++x) {
+        const int ink=y==4u || (y==10u && x%8u<4u);
+        CHECK(at(&out,x,y)==(ink?UINT32_C(0xff0000ff):0u));
+    }
+    quantapdf_ir_raster_image_dispose(&out);
+    plan.malloc_fault=(quantapdf_native_malloc_fault_v1){&refused,refuse_stroke_scratch};
+    CHECK(quantapdf_native_execute_page_v1(&plan,&receipt,&out)==QUANTAPDF_ERROR_NOMEM);
+    CHECK(refused==1 && out.pixels==NULL && out.size==0u && receipt.compiled_edges==0u);
+    limits.max_edges=11u;
+    OK(quantapdf_native_prepare_page_v1(&ir,&limits,&device,&plan));
+    CHECK(quantapdf_native_execute_page_v1(&plan,&receipt,&out)==QUANTAPDF_ERROR_UNSUPPORTED);
+    CHECK(out.pixels==NULL && out.size==0u && receipt.compiled_edges==0u);
+    /* Stretch only X and halve all user-space dash distances. Both the
+     * horizontal coverage and the one-device-pixel thickness must survive. */
+    limits.max_edges=12u;
+    ops[1].value.path.options.transform=(quantapdf_affine_transform){2,0,0,1,0,0};
+    commands[3].point1.x=4.0;
+    dash[0]=dash[1]=1.0f;
+    OK(quantapdf_native_prepare_page_v1(&ir,&limits,&device,&plan));
+    OK(quantapdf_native_execute_page_v1(&plan,&receipt,&out));
+    for(size_t y=0u;y<16u;++y)for(size_t x=0u;x<16u;++x) {
+        const int ink=y==4u || (y==10u && x%8u<4u);
+        CHECK(at(&out,x,y)==(ink?UINT32_C(0xff0000ff):0u));
+    }
+    quantapdf_ir_raster_image_dispose(&out);
+    return 0;
+}
+
+static int dashed_curve_contracts(const quantapdf_ir *fixture)
+{
+    quantapdf_ir ir=*fixture;
+    quantapdf_composer_operation op=fixture->operations[0];
+    quantapdf_composer_path_operation *path=&op.value.path;
+    quantapdf_composer_path_command commands[2]={{0}};
+    quantapdf_ir_raster_scoped_mixed_v5_limits limits={512u,1u,512u,8000000u,1u,128u};
+    quantapdf_native_page_device device={0};
+    quantapdf_native_prepared_page_v1 plan;
+    quantapdf_native_execution_receipt_v1 receipt;
+    quantapdf_ir_raster_image full={0},out={0};
+    float dash[]={3.25f,10.0f};
+    ir.operations=&op;
+    path->commands=commands;path->command_count=2u;
+    commands[0].kind=QUANTAPDF_COMPOSER_PATH_MOVE_TO;
+    commands[0].point1=(quantapdf_point){1,1};
+    commands[1].kind=QUANTAPDF_COMPOSER_PATH_CUBIC_TO;
+    commands[1].point1=(quantapdf_point){3,1};
+    commands[1].point2=(quantapdf_point){5,3};
+    commands[1].point3=(quantapdf_point){5,7};
+    quantapdf_composer_path_command original;
+    memcpy(&original,&commands[1],sizeof(original));
+    path->options.fill=0;path->options.stroke=1;
+    path->options.stroke_width=1.0f;path->options.miter_limit=10.0f;
+    path->options.stroke_argb=UINT32_C(0xffff0000);
+    path->options.line_cap=QUANTAPDF_COMPOSER_LINE_CAP_ROUND;
+    path->dash_lengths=dash;path->dash_count=2u;
+    device.dpi=148.5f;device.alpha=1;
+    OK(quantapdf_native_prepare_page_v1(&ir,&limits,&device,&plan));
+    OK(quantapdf_native_execute_page_v1(&plan,&receipt,&full));
+    const size_t edges=receipt.compiled_edges;
+    CHECK(edges>4u && edges<=limits.max_edges && at(&full,3u,2u)!=0u && at(&full,10u,13u)==0u);
+    limits.max_edges=edges;
+    /* At 148.5 DPI these point bounds round out to [1,13) x [1,10). */
+    device.clip_enabled=1;device.clip=(quantapdf_rect){.5,.5,6,4.5};
+    OK(quantapdf_native_prepare_page_v1(&ir,&limits,&device,&plan));
+    OK(quantapdf_native_execute_page_v1(&plan,&receipt,&out));
+    CHECK(receipt.compiled_edges==edges && out.width==12u && out.height==9u);
+    for(size_t y=0;y<out.height;++y)for(size_t x=0;x<out.width;++x)
+        CHECK(at(&out,x,y)==at(&full,x+1u,y+1u));
+    quantapdf_ir_raster_image_dispose(&out);
+    limits.max_edges=edges-1u;
+    OK(quantapdf_native_prepare_page_v1(&ir,&limits,&device,&plan));
+    CHECK(quantapdf_native_execute_page_v1(&plan,&receipt,&out)==QUANTAPDF_ERROR_UNSUPPORTED);
+    CHECK(!out.pixels && !out.size && !receipt.compiled_edges);
+    CHECK(memcmp(&commands[1],&original,sizeof(original))==0 && dash[0]==3.25f);
+
+    /* s(t)=6t+2t^3, so the painted portion is exactly the first half. */
+    limits.max_edges=512u;
+    device.clip_enabled=0;
+    path->dash_lengths=NULL;path->dash_count=0u;
+    commands[1].point1=(quantapdf_point){2,1};
+    commands[1].point2=(quantapdf_point){3,1.5f};
+    commands[1].point3=(quantapdf_point){3.75f,2.5f};
+    OK(quantapdf_native_prepare_page_v1(&ir,&limits,&device,&plan));
+    OK(quantapdf_native_execute_page_v1(&plan,&receipt,&out));
+    CHECK(full.size==out.size && memcmp(full.pixels,out.pixels,out.size)==0);
+    quantapdf_ir_raster_image_dispose(&out);
+    quantapdf_ir_raster_image_dispose(&full);
+
+    /* The whole curve falls in a gap. Even hidden stationary points
+     * must be detected, and zero-length dashes must consume work. */
+    commands[1]=original;
+    path->dash_lengths=dash;path->dash_count=2u;path->dash_phase=dash[0];
+    OK(quantapdf_native_prepare_page_v1(&ir,&limits,&device,&plan));
+    OK(quantapdf_native_execute_page_v1(&plan,&receipt,&out));
+    for(size_t y=0;y<out.height;++y)for(size_t x=0;x<out.width;++x)CHECK(at(&out,x,y)==0u);
+    quantapdf_ir_raster_image_dispose(&out);
+    commands[1].point1=(quantapdf_point){5,1};
+    commands[1].point2=(quantapdf_point){1,1};
+    commands[1].point3=(quantapdf_point){5,1};
+    OK(quantapdf_native_prepare_page_v1(&ir,&limits,&device,&plan));
+    CHECK(quantapdf_native_execute_page_v1(&plan,&receipt,&out)==QUANTAPDF_ERROR_UNSUPPORTED);
+    CHECK(!out.pixels && !out.size && !receipt.compiled_edges);
+    commands[1]=original;
+    path->options.line_cap=QUANTAPDF_COMPOSER_LINE_CAP_BUTT;
+    dash[0]=0.0f;dash[1]=.0001f;path->dash_phase=0.0f;
+    OK(quantapdf_native_prepare_page_v1(&ir,&limits,&device,&plan));
+    CHECK(quantapdf_native_execute_page_v1(&plan,&receipt,&out)==QUANTAPDF_ERROR_UNSUPPORTED);
+    CHECK(!out.pixels && !out.size && !receipt.compiled_edges);
+    return 0;
+}
+
 int main(void) {
     CHECK(correlated_glyph_clip_contracts()==EXIT_SUCCESS);
     quantapdf_composer_page_state page={0};
@@ -752,6 +913,8 @@ int main(void) {
     CHECK(bilinear_image_contracts()==0);
     CHECK(owned_geometry_contracts(&ir)==0);
     CHECK(compiled_page_contracts(&ir)==0);
+    CHECK(scene_stroke_contracts(&ir)==0);
+    CHECK(dashed_curve_contracts(&ir)==0);
     /* True 4/3-device-space subpixel edge, not 72-DPI enlargement. */
     OK(quantapdf_native_device_ir_render_v1(&ir,96u,&lim,&out));
     CHECK(out.width==11u && out.height==11u && out.size==484u);

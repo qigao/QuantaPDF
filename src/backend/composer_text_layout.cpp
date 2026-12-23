@@ -214,7 +214,8 @@ quantapdf_status layout_embedded_text(
     quantapdf_composer_embedded_text_options const& options,
     ttf_font_face const& face,
     double max_width,
-    std::vector<embedded_text_line>* out_lines)
+    std::vector<embedded_text_line>* out_lines,
+    std::span<const quantapdf_pdf_text_frame> frames)
 {
     if (text_utf8 == nullptr || out_lines == nullptr ||
         !std::isfinite(max_width) || max_width <= 0.0)
@@ -228,71 +229,78 @@ quantapdf_status layout_embedded_text(
 
     try {
         out_lines->clear();
-        std::vector<embedded_glyph_item> line;
-        size_t last_space = std::string::npos;
-
-        auto recompute_space = [&]() {
-            last_space = std::string::npos;
-            for (size_t i = 0u; i < line.size(); ++i) {
-                if (line[i].codepoint == 0x20u)
-                    last_space = i;
-            }
-        };
-        auto publish = [&]() {
-            while (!line.empty() && line.back().codepoint == 0x20u)
-                line.pop_back();
-            embedded_text_line published;
-            published.glyphs = line;
-            published.width_points =
-                embedded_line_width(published.glyphs, options.font_size);
-            out_lines->push_back(std::move(published));
-            line.clear();
-            last_space = std::string::npos;
-        };
-
-        for (std::uint32_t cp: codepoints) {
-            if (cp == '\r')
-                continue;
-            if (cp == '\n') {
-                publish();
-                continue;
-            }
-            if (cp == '\t')
-                cp = 0x20u;
-
-            std::uint16_t const glyph = face.glyph_for(cp);
-            if (glyph == 0u) {
-                out_lines->clear();
-                return QUANTAPDF_ERROR_FORMAT;
-            }
-            line.push_back({cp, glyph, face.width_for(glyph)});
-            if (cp == 0x20u)
-                last_space = line.size() - 1u;
-
-            if (options.wrap && line.size() > 1u &&
-                embedded_line_width(line, options.font_size) > max_width) {
-                if (last_space != std::string::npos) {
-                    std::vector<embedded_glyph_item> remainder(
-                        line.begin() +
-                            static_cast<std::ptrdiff_t>(last_space + 1u),
-                        line.end());
-                    line.resize(last_space);
-                    publish();
-                    line = std::move(remainder);
-                    recompute_space();
-                } else {
-                    embedded_glyph_item const overflow = line.back();
-                    line.pop_back();
-                    publish();
-                    line.push_back(overflow);
-                    recompute_space();
+        const double step = double(options.font_size) * options.line_height_multiplier;
+        size_t frame = 0, cursor = 0;
+        double baseline = options.font_size;
+        bool pending = codepoints.empty();
+        while (cursor < codepoints.size() || pending) {
+            if (!frames.empty()) {
+                while (frame < frames.size() &&
+                       baseline > frames[frame].bounds.y1 - frames[frame].bounds.y0) {
+                    ++frame;
+                    baseline = options.font_size;
                 }
+                if (frame == frames.size()) {
+                    out_lines->clear();
+                    return QUANTAPDF_ERROR_UNSUPPORTED;
+                }
+                max_width = frames[frame].bounds.x1 - frames[frame].bounds.x0;
             }
+            embedded_text_line line;
+            const size_t start = cursor;
+            line.frame = frame;
+            line.baseline = baseline;
+            size_t space = std::string::npos, resume = 0;
+            double units = 0.0;
+            bool publish = pending;
+            pending = false;
+            while (cursor < codepoints.size()) {
+                auto cp = codepoints[cursor++];
+                if (cp == '\r') continue;
+                publish = true;
+                if (cp == '\n') {
+                    pending = cursor == codepoints.size();
+                    break;
+                }
+                if (cp == '\t') cp = 0x20u;
+                auto const glyph = face.glyph_for(cp);
+                if (!glyph || cp < 0x20u) {
+                    out_lines->clear();
+                    return QUANTAPDF_ERROR_FORMAT;
+                }
+                const int advance = face.width_for(glyph);
+                units += advance;
+                if (cp == 0x20u) {
+                    space = line.glyphs.size();
+                    resume = cursor;
+                }
+                if (options.wrap && !line.glyphs.empty() &&
+                    units * options.font_size / 1000.0 > max_width) {
+                    // Revisit the unfinished word at the next line's actual
+                    // width. Without a space, break before this Unicode scalar.
+                    if (space != std::string::npos) {
+                        line.glyphs.resize(space);
+                        cursor = resume;
+                    } else --cursor;
+                    break;
+                }
+                line.glyphs.push_back({cp, glyph, advance});
+            }
+            if (!publish) break;
+            while (!line.glyphs.empty() && line.glyphs.back().codepoint == 0x20u)
+                line.glyphs.pop_back();
+            line.width_points = embedded_line_width(line.glyphs, options.font_size);
+            if (!frames.empty() && line.width_points > max_width) {
+                // The first glyph may fit in a wider subsequent frame.
+                ++frame;
+                baseline = options.font_size;
+                cursor = start;
+                pending = false;
+                continue;
+            }
+            out_lines->push_back(std::move(line));
+            baseline += step;
         }
-
-        if (!line.empty() || codepoints.empty() ||
-            (!codepoints.empty() && codepoints.back() == '\n'))
-            publish();
         return QUANTAPDF_OK;
     } catch (std::bad_alloc const&) {
         out_lines->clear();

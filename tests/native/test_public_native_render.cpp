@@ -53,7 +53,7 @@ static std::string create_source(bool late_text)
         "q 12 6 8 9 re W n "
         "q 16 0 0 12 8 3 cm /I Do Q "
         "Q 0.875 g 24 17 5 3 re f"
-        +(late_text ? std::string(" BT 1 Tr ET") : std::string());
+        +(late_text ? std::string(" BT /Span MP ET") : std::string());
     page.replaceKey("/Contents",pdf->newStream(source));
     QPDFWriter writer(*pdf);
     writer.setOutputMemory();
@@ -65,7 +65,7 @@ static std::string create_source(bool late_text)
 
 /* Legitimate native zero-paint pages: Contents absent, an exact
  * empty stream, an empty Contents array, or balanced no-ink q/Q.
- * Unsupported text and even an empty /Annots key still refuse. */
+ * An MP operator or an empty /Annots key still causes rejection. */
 static std::string create_blank_source(int mode)
 {
     auto pdf=QPDF::create();
@@ -81,7 +81,7 @@ static std::string create_blank_source(int mode)
     if(mode==3)page.replaceKey("/Contents",
         pdf->newStream("q 1 0 0 1 10 0 cm Q"));
     if(mode==4)page.replaceKey("/Contents",
-        pdf->newStream("BT 1 Tr ET"));
+        pdf->newStream("BT /Span MP ET"));
     if(mode==5)page.replaceKey("/Annots",Obj::parse("[]"));
     if(mode==6)page.replaceKey("/MediaBox",
         Obj::parse("[0 0 1000 1000]"));
@@ -96,7 +96,7 @@ static std::string create_blank_source(int mode)
 
 /* Native-only opaque Path Fill originals with no /Resources or Image:
  * 1..4 source-ordered PATHs, grayscale, exact overlap and atomic
- * fifth PATH output and late Text/Stroke failures, including after a Clip. */
+ * fifth PATH output, a later Stroke and Text failures after a Clip. */
 static std::string create_path_only_source(int mode)
 {
     auto pdf=QPDF::create();
@@ -116,14 +116,14 @@ static std::string create_path_only_source(int mode)
     if(mode==2)
         source="0.5 g 4 4 8 6 re f";
     if(mode==3)
-        source="1 0 0 rg 4 4 8 6 re f BT 1 Tr ET";
+        source="1 0 0 rg 4 4 8 6 re f BT /Span MP ET";
     if(mode==4)
         source="1 0 0 rg 4 4 8 6 re f 4 4 8 6 re S";
     if(mode==5)
-        /* The unclipped prefix now qualifies; late Text still poisons
+        /* A late MP after the unclipped prefix invalidates
          * the complete original and its public thumbnail. */
         source="1 0 0 rg 4 4 8 6 re f "
-               "q 4 4 8 6 re W n 0 0 1 rg 4 4 8 6 re f Q BT 1 Tr ET";
+               "q 4 4 8 6 re W n 0 0 1 rg 4 4 8 6 re f Q BT /Span MP ET";
     if(mode>=6 && mode<=9) {
         /* Three source-ordered opaque fills; the fourth covers part of
          * green without changing the blue or red-only sample regions. */
@@ -132,7 +132,7 @@ static std::string create_path_only_source(int mode)
                "0 1 0 rg 8 4 8 8 re f";
         if(mode>=7)source+=" 1 1 0 rg 10 7 6 5 re f";
         if(mode==8)source+=" 0 0 0 rg 1 1 2 2 re f"; /* fifth */
-        if(mode==9)source+=" BT 1 Tr ET"; /* unsupported late Text */
+        if(mode==9)source+=" BT /Span MP ET"; /* unsupported late marked-content point */
     }
     page.replaceKey("/Contents",pdf->newStream(source));
     QPDFWriter writer(*pdf);
@@ -201,14 +201,14 @@ static std::string create_image_only_source(int mode)
     std::string content="q 16 0 0 12 8 3 cm /I Do Q";
     if(mode==1)
         content+=" q 8 0 0 6 24 0 cm /I Do Q";
-    if(mode==4)content+=" BT 1 Tr ET";
+    if(mode==4)content+=" BT /Span MP ET";
     if(mode==5)content=
         "q 12 6 8 9 re W n q 16 0 0 12 8 3 cm /I Do Q Q";
     if(mode==9)content=
         "q 12 6 8 9 re W n q 16 0 0 12 8 3 cm /I Do Q "
         "q 8 0 0 6 12 9 cm /I Do Q Q";
     if(mode==10)content=
-        "q 12 6 8 9 re W n q 16 0 0 12 8 3 cm /I Do Q Q BT 1 Tr ET";
+        "q 12 6 8 9 re W n q 16 0 0 12 8 3 cm /I Do Q Q BT /Span MP ET";
     if(mode==11)content=
         "q 12 6 8 9 re W* n q 16 0 0 12 8 3 cm /I Do Q Q";
     if(mode==12)content=
@@ -234,7 +234,7 @@ static std::string create_image_only_source(int mode)
     if(mode==18)
         content+=" q 4 0 0 4 12 19 cm /I Do Q"; /* fifth */
     if(mode==19)
-        content+=" BT 1 Tr ET"; /* late unsupported: discard all four */
+        content+=" BT /Span MP ET"; /* late unsupported: discard all four */
     if(mode==21)
         content+=" q 8 0 0 6 16 9 cm /I Do Q"; /* fourth overlaps */
     if(mode==22)
@@ -244,7 +244,7 @@ static std::string create_image_only_source(int mode)
         if(mode==24)
             content="q 5 2 9 9 re W n "
                     "q 9 0 0 9 5 2 cm /I Do Q Q";
-        if(mode==25)content+=" BT 1 Tr ET"; /* late unsupported */
+        if(mode==25)content+=" BT /Span MP ET"; /* late unsupported */
     }
     page.replaceKey("/Contents",pdf->newStream(content));
     QPDFWriter writer(*pdf);
@@ -315,7 +315,7 @@ static std::string create_unclipped_mixed_source(int mode)
     const bool path_first=mode==1 || mode==6;
     std::string source=path_first ?
         fill+" "+draw : draw+" "+fill;
-    if(mode==2) source+=" BT 1 Tr ET";
+    if(mode==2) source+=" BT /Span MP ET";
     if(mode==3) source="q 4 4 8 6 re W n "+source+" Q";
     if(mode==4) source+=" 1 0 0 rg 26 2 3 4 re f";
     if(mode==5) source+=" "+draw;
@@ -373,7 +373,7 @@ static std::string create_clipped_mixed_source(int mode)
         content=outer+"q 8 0 0 12 8 3 cm /J Do Q "+
             paint_path+"Q"; /* missing Image XObject = FORMAT */
     if(mode==6)
-        content+=" BT 1 Tr ET"; /* late unsupported Text */
+        content+=" BT /Span MP ET"; /* late unsupported MP */
     page.replaceKey("/Contents",pdf->newStream(content));
     QPDFWriter writer(*pdf);
     writer.setOutputMemory();
@@ -383,7 +383,7 @@ static std::string create_clipped_mixed_source(int mode)
         reinterpret_cast<const char *>(blob->getBuffer()),blob->getSize());
 }
 
-static bool write_pdf(const std::string& filename,const std::string& content)
+bool write_pdf(const std::string& filename,const std::string& content)
 {
     FILE *f=nullptr;
 #ifdef _WIN32
@@ -1155,10 +1155,13 @@ static int high_dpi_cases(const std::string& filename)
         {2,0,144,true},{2,5,144,true},
         {3,0,144,true},{2,17,144,true},
         {2,25,96,false},{2,7,96,false},
-        {2,4,144,false},{0,6,96,false},{0,6,144,false}
+        {2,4,144,false},{0,6,96,true},{0,6,144,true},{0,6,150,false}
     };
     std::vector<unsigned char> full_fractional_image;
     for(const auto& c:cases) {
+        const bool large_blank=c.kind==0 && c.mode==6;
+        const int expected_w=((large_blank?1000:32)*c.dpi+71)/72;
+        const int expected_h=((large_blank?1000:24)*c.dpi+71)/72;
         quantapdf_bitmap *retained_rotation=nullptr;
         const std::string original=c.kind==0?
             create_blank_source(c.mode):
@@ -1181,6 +1184,9 @@ static int high_dpi_cases(const std::string& filename)
             const auto expected=c.kind==2 && c.mode==7 ?
                 QUANTAPDF_ERROR_FORMAT:QUANTAPDF_ERROR_UNSUPPORTED;
             CHECK(result==expected && im==nullptr);
+            opts.alpha=1;
+            im=reinterpret_cast<quantapdf_bitmap*>(uintptr_t(1));
+            CHECK(quantapdf_render_page_with_options(page,&opts,&im)==expected && im==nullptr);
             if(c.kind==2 && c.mode==25) {
                 quantapdf_bitmap *small=reinterpret_cast<quantapdf_bitmap*>(
                     uintptr_t(1));
@@ -1194,7 +1200,7 @@ static int high_dpi_cases(const std::string& filename)
             size_t count=0u,repeated_size=0u;
             OK(quantapdf_bitmap_dimensions(im,&w,&h,&s,&nc));
             OK(quantapdf_bitmap_data(im,&px,&count));
-            CHECK(w==(c.dpi==96?43:64) && h==(c.dpi==96?32:48) &&
+            CHECK(w==expected_w && h==expected_h &&
                   s==w*3 && nc==3 && px!=nullptr &&
                   count==(size_t)w*(size_t)h*3u);
             if(c.kind==0)
@@ -1339,15 +1345,35 @@ static int high_dpi_cases(const std::string& filename)
                   QUANTAPDF_ERROR_UNSUPPORTED && invalid==nullptr);
             opts.rotation_degrees=0.0f;
             opts.alpha=1;
+            quantapdf_bitmap *rgba=nullptr;
+            OK(quantapdf_render_page_with_options(page,&opts,&rgba));
+            int aw,ah,as,ac;
+            size_t bytes;
+            const unsigned char *data=nullptr;
+            OK(quantapdf_bitmap_dimensions(rgba,&aw,&ah,&as,&ac));
+            OK(quantapdf_bitmap_data(rgba,&data,&bytes));
+            CHECK(aw==w && ah==h && ac==4 && as==4*w && bytes==size_t(as*h));
+            if(c.kind==0)
+                for(size_t i=0;i<bytes;++i)CHECK(data[i]==0u);
+            if(c.kind==1 && c.dpi==96) {
+                const unsigned char red_edge[]={255,0,0,191};
+                CHECK(std::memcmp(data+20*as+5*4,red_edge,4)==0);
+            }
+            if(c.kind==2 && (c.mode==23 || c.mode==24)) {
+                const unsigned char clipped_red[]={255,0,0,48};
+                CHECK(std::memcmp(data+17*as+6*4,clipped_red,4)==0);
+            }
+            quantapdf_drop_bitmap(rgba);
+            opts.alpha=2;
             invalid=reinterpret_cast<quantapdf_bitmap*>(uintptr_t(1));
             CHECK(quantapdf_render_page_with_options(page,&opts,&invalid)==
-                  QUANTAPDF_ERROR_UNSUPPORTED && invalid==nullptr);
+                  QUANTAPDF_ERROR_ARGUMENT && invalid==nullptr);
             opts.alpha=0;
             opts.clip_enabled=1;
-            opts.clip={0.0f,0.0f,4.0f,4.0f};
+            opts.clip={4.0f,0.0f,4.0f,4.0f};
             invalid=reinterpret_cast<quantapdf_bitmap*>(uintptr_t(1));
             CHECK(quantapdf_render_page_with_options(page,&opts,&invalid)==
-                  QUANTAPDF_ERROR_UNSUPPORTED && invalid==nullptr);
+                  QUANTAPDF_ERROR_ARGUMENT && invalid==nullptr);
             opts.clip_enabled=0;
         }
         quantapdf_drop_page(page);
@@ -1358,7 +1384,7 @@ static int high_dpi_cases(const std::string& filename)
             size_t bytes=0u;
             OK(quantapdf_bitmap_data(im,&owner,&bytes));
             CHECK(owner!=nullptr && bytes!=0u &&
-                  probe_rgb(owner,(c.dpi==96?43:64)*3,0,0,255,255,255));
+                  probe_rgb(owner,expected_w*3,0,0,255,255,255));
             int rw=0,rh=0,rs=0,rc=0;
             const unsigned char *rotated_owner=nullptr;
             size_t rotated_bytes=0u;
@@ -1366,8 +1392,7 @@ static int high_dpi_cases(const std::string& filename)
                 retained_rotation,&rw,&rh,&rs,&rc));
             OK(quantapdf_bitmap_data(
                 retained_rotation,&rotated_owner,&rotated_bytes));
-            CHECK(rw==(c.dpi==96?32:48) &&
-                  rh==(c.dpi==96?43:64) &&
+            CHECK(rw==expected_h && rh==expected_w &&
                   rs==rw*3 && rc==3 && rotated_bytes==bytes &&
                   rotated_owner!=nullptr);
             CHECK(probe_rgb(rotated_owner,rs,0,rh-1,
@@ -1612,7 +1637,7 @@ static int original_source_rotation_cases(const std::string& filename)
     }
 
     /* Strict inherited /Rotate acceptance; no unqualified output from
-     * bad numeric types, non-quarter values or unsupported late Text. */
+     * bad numeric types, non-quarter values or a late MP operator. */
     for(int mode=3;mode<=9;++mode) {
         const auto bad=original_pdf_with_rotate(
             create_source(false),90,mode);
@@ -1682,7 +1707,7 @@ static int original_source_rotation_cases(const std::string& filename)
 
 /* Seven actual PDF page-tree leaves; no IR re-export or PDFium oracle.
  * 0 blank, 1 red PATH, 2 distinct RAW image, 3 image/W Clip/gray PATH,
- * 4 late unsupported Text, 5 direct original /Rotate 90 PATH,
+ * 4 late unsupported MP, 5 direct original /Rotate 90 PATH,
  * 6 nested inherited /MediaBox + /Rotate 270 + /Resources Image.
  * A duplicate/unreachable page must never be substituted for the
  * loaded Page lease's true original index. */
@@ -1721,7 +1746,7 @@ static std::string selected_page_original_pdf(int bad_mode=0)
     auto p1=make_page(fill);
     auto p2=make_page(paint);
     auto p3=make_page(scoped);
-    auto p4=make_page("BT 1 Tr ET");
+    auto p4=make_page("BT /Span MP ET");
     auto p5=make_page(fill);
     p2.replaceKey("/Resources",resources);
     p3.replaceKey("/Resources",resources);
@@ -2009,12 +2034,12 @@ static std::string shifted_media_original(
                  std::to_string(shift_y+24)+"]"));
     }
     /* Deliberately use a REAL source CTM translation, not a bitmap
-     * coordinate offset. The late-Text negative must fail because
-     * of unsupported Text, not merely an unrelated out-of-box CTM. */
+     * coordinate offset. The late-MP negative must fail because
+     * of MP with a valid in-bounds CTM. */
     const std::string translate=
         "q 1 0 0 1 "+std::to_string(shift_x)+" "+
          std::to_string(shift_y)+" cm "+paint+
-         (mode==5?" BT 1 Tr ET":"")+" Q";
+         (mode==5?" BT /Span MP ET":"")+" Q";
     page.replaceKey("/Contents",pdf->newStream(translate));
     QPDFWriter writer(*pdf);
     writer.setOutputMemory();
@@ -2168,7 +2193,7 @@ static int native_media_origin_cases(const std::string& filename)
         }
     }
     /* An explicit non-full integer CropBox is now a real native
-     * viewport. Fractional/huge origins and late Text STILL refuse. */
+     * viewport. Fractional/huge origins and late MP STILL refuse. */
     for(int mode=2;mode<=5;++mode) {
         const auto original=mode==5 ?
             create_source(true):create_source(false);
@@ -4099,8 +4124,8 @@ static int native_seventh_userunit_late_refusal_cases(
     const std::string& filename)
 {
     const char *const bad_contents[]={
-        "q 16 0 0 12 8 3 cm /I Do Q BT 1 Tr ET",
-        "q 16 0 0 12 8 3 cm /I Do Q 0 0 0 rg 4 4 8 6 re S",
+        "q 16 0 0 12 8 3 cm /I Do Q BT /Span MP ET",
+        "q 16 0 0 12 8 3 cm /I Do Q 0 0 0 rg 4 4 8 6 re 1 S",
         "q 16 0 0 12 8 3 cm /I Do Q Q"
     };
     /* All 16 legal factors must still reject unsupported trailing
@@ -4156,6 +4181,22 @@ static int native_seventh_userunit_late_refusal_cases(
 #include "native_opened_document_cases.h"
 #include "native_content_stream_cases.h"
 #include "native_graphics_state_cases.h"
+int form_xobject_cases(const std::string& filename);
+int inline_image_cases(const std::string& filename);
+int affine_text_cases(const std::string& filename);
+int text_mode_cases(const std::string& filename);
+int cjk_cases(const std::string& filename);
+int winansi_ttf_cases(const std::string& filename);
+int symbol_ttf_cases(const std::string& filename);
+int glyph_name_cases(const std::string& filename);
+int usecmap_cases(const std::string& filename);
+int gb1_cases(const std::string& filename);
+int cjk_collection_cases(const std::string& filename);
+int content_edit_cases(const std::string& filename);
+#ifdef _WIN32
+int installed_cjk_cases(const std::string& filename);
+#endif
+int large_page_cases(const std::string& filename);
 #include "native_ordered_paints_cases.h"
 #include "native_ordered_text_cases.h"
 #include "native_ordered_scene_cases.h"
@@ -4280,6 +4321,10 @@ int main(int argc,char **argv)
         return ordered_paints_cases(filename);
     if(argc==2 && std::strcmp(argv[1],"--graphics-state")==0)
         return graphics_state_cases(filename);
+    if(argc==2 && std::strcmp(argv[1],"--form-xobjects")==0)
+        return form_xobject_cases(filename);
+    if(argc==2 && std::strcmp(argv[1],"--inline-images")==0)
+        return inline_image_cases(filename);
     if(argc==2 && std::strcmp(argv[1],"--content-streams")==0)
         return content_stream_cases(filename+".contents.pdf");
     if(argc==2 && std::strcmp(argv[1],"--opened-document")==0)
@@ -4297,6 +4342,32 @@ int main(int argc,char **argv)
         return native_m2a_public_text_image_cases(filename,1u);
     if(argc==2 && std::strcmp(argv[1],"--public-ttf")==0)
         return native_ttf_public_cases(filename);
+    if(argc==2 && std::strcmp(argv[1],"--affine-text")==0)
+        return affine_text_cases(filename);
+    if(argc==2 && std::strcmp(argv[1],"--text-modes")==0)
+        return text_mode_cases(filename);
+    if(argc==2 && std::strcmp(argv[1],"--cjk")==0)
+        return cjk_cases(filename);
+    if(argc==2 && std::strcmp(argv[1],"--winansi-ttf")==0)
+        return winansi_ttf_cases(filename);
+    if(argc==2 && std::strcmp(argv[1],"--symbol-ttf")==0)
+        return symbol_ttf_cases(filename);
+    if(argc==2 && std::strcmp(argv[1],"--glyph-names")==0)
+        return glyph_name_cases(filename);
+    if(argc==2 && std::strcmp(argv[1],"--usecmap")==0)
+        return usecmap_cases(filename);
+    if(argc==2 && std::strcmp(argv[1],"--gb1")==0)
+        return gb1_cases(filename);
+    if(argc==2 && std::strcmp(argv[1],"--cjk-collections")==0)
+        return cjk_collection_cases(filename);
+    if(argc==2 && std::strcmp(argv[1],"--content-edit")==0)
+        return content_edit_cases(filename);
+#ifdef _WIN32
+    if(argc==2 && std::strcmp(argv[1],"--installed-cjk")==0)
+        return installed_cjk_cases(filename);
+#endif
+    if(argc==2 && std::strcmp(argv[1],"--large-page")==0)
+        return large_page_cases(filename);
     if(argc==2 && std::strcmp(argv[1],"--public-m2a")==0)
         return native_m2a_public_text_image_cases(filename);
     if(argc==2 && std::strcmp(argv[1],"--public-userunit7")==0) {
@@ -4606,7 +4677,7 @@ int main(int argc,char **argv)
 
     /* One to four opaque PATHs, no Image/Clip resources. Compare fixed
      * independently declared RGB goldens, NOT any PDFium oracle. Later
-     * Text/Stroke refuse completely, including after a Clip. */
+     * unsupported MP fails atomically. Mode 4 strokes the prior fill. */
     for(int mode=0;mode<10;++mode) {
         CHECK(write_pdf(filename,create_path_only_source(mode)));
         quantapdf_context *path_context=nullptr;
@@ -4620,7 +4691,7 @@ int main(int argc,char **argv)
         CHECK(std::remove(filename.c_str())==0);
         OK(quantapdf_load_page(path_document,0,&path_page));
         const auto st=quantapdf_render_page(path_page,&filled);
-        const bool valid=mode<=2 || (mode>=6 && mode<=8);
+        const bool valid=mode<=2 || mode==4 || (mode>=6 && mode<=8);
         if(!valid) {
             CHECK(st==QUANTAPDF_ERROR_UNSUPPORTED && filled==nullptr);
             small=reinterpret_cast<quantapdf_bitmap*>(uintptr_t(1));
@@ -4639,6 +4710,7 @@ int main(int argc,char **argv)
             const unsigned green=mode==2 ? 128u : 0u;
             const unsigned blue=mode==2 ? 128u : 0u;
             CHECK(probe_rgb(px,s,6,17,red,green,blue));
+            if(mode==4)CHECK(probe_rgb(px,s,4,17,128u,0u,0u));
             CHECK(probe_rgb(px,s,1,1,255u,255u,255u));
             if(mode>=6) {
                 if(mode==8)CHECK(probe_rgb(px,s,1,22,0u,0u,0u));
@@ -4697,7 +4769,7 @@ int main(int argc,char **argv)
 
 
     /* One-to-four native IMAGE layers with deterministic independent
-     * RGB goldens. Fifth IMAGE / late Text rejects atomically; original
+     * RGB goldens. A late MP rejects the entire page. Original
      * RAW/TIFF Predictor image bytes, thumbnail, no fallback and actual
      * Context Bitmap ownership stay under the existing C11 budget. */
     for(int mode=0;mode<22;++mode) {

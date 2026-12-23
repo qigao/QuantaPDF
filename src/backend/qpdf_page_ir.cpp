@@ -56,11 +56,12 @@ extern "C" bool quantapdf_source_ir_oom_fail_c_allocation() noexcept;
 
 namespace {
 using Obj = QPDFObjectHandle;
+using quantapdf::detail::device_color;
+using quantapdf::detail::device_space;
 using clip_identity = quantapdf_composer_clip_id;
 constexpr size_t hard_image_pixels = 4194304u;
 constexpr size_t hard_page_pixels = 4194304u;
 constexpr size_t hard_draw_work = 16777216u;
-constexpr size_t hard_operations = 4u;
 
 struct rejected { quantapdf_status status; };
 
@@ -495,14 +496,15 @@ struct staged_path {
     quantapdf_composer_fill_rule fill_rule=QUANTAPDF_COMPOSER_FILL_NONZERO;
 
     bool stroke=false;
-    uint32_t stroke_argb=UINT32_C(0xff000000);
-    float stroke_width=1.0f; /* bounded TeXample geometry may vary */
+    quantapdf::detail::source_stroke_state pen;
+    quantapdf_affine_transform pen_transform{};
     double luminosity=0.0;
 };
 
 struct staged_image_clip {
     std::vector<quantapdf_composer_path_command> commands;
     quantapdf_composer_fill_rule rule=QUANTAPDF_COMPOSER_FILL_NONZERO;
+    bool text=false;
 };
 struct staged_mask_fill {
     clip_identity clip;
@@ -594,18 +596,22 @@ struct admission {
     bool clip_completed=false;
     // A definition intersects its frozen path with its actual parent state.
     std::vector<staged_clip_definition> clips;
-    bool saw_q_restore=false;
 
     struct paint_state {
         clip_identity clip=0u;
         double opacity=1.0;
         quantapdf_composer_blend_mode blend=QUANTAPDF_COMPOSER_BLEND_NORMAL;
+        size_t knockout_count=0u;
         bool is_default() const
         {
             return clip==0u && opacity==1.0 && blend==QUANTAPDF_COMPOSER_BLEND_NORMAL;
         }
     };
     std::vector<paint_state> scoped_paints;
+    void finish_knockout(size_t count)
+    {
+        scoped_paints[scoped_paints.size()-count].knockout_count=count;
+    }
     clip_identity last_clip=0u,last_mask=0u,last_paint_clip=0u;
 
     bool three_branch_candidate=false;
@@ -640,9 +646,7 @@ struct admission {
 
     bool ordered_scene() const
     {
-        return !texample_original_profile && !three_branch_candidate &&
-            std::none_of(painted_paths.begin(),painted_paths.end(),
-                [](const staged_path& path){return path.stroke;});
+        return !texample_original_profile && !three_branch_candidate;
     }
     const staged_image_clip& first_clip() const {return clips[0].path;}
     clip_identity append_clip(staged_clip_definition definition)
@@ -654,10 +658,10 @@ struct admission {
         return static_cast<clip_identity>(clips.size());
     }
     clip_identity define_clip(std::vector<quantapdf_composer_path_command> commands,
-        quantapdf_composer_fill_rule rule,clip_identity parent)
+        quantapdf_composer_fill_rule rule,clip_identity parent,bool text=false)
     {
         clip_completed=true;
-        return append_clip({{std::move(commands),rule},parent});
+        return append_clip({{std::move(commands),rule,text},parent});
     }
     clip_identity paint_clip(clip_identity clip,clip_identity mask)
     {
@@ -680,53 +684,36 @@ struct admission {
 
     void paint_path(std::vector<quantapdf_composer_path_command> commands,
                     uint32_t color,quantapdf_composer_fill_rule rule,
-                    bool is_stroke=false,uint32_t stroke_rgb=UINT32_C(0xff000000),
-                    float width=1.0f)
+                    const quantapdf::detail::source_stroke_state *pen=nullptr)
     {
-        admit(!is_stroke || (!has_mask_groups && !has_paint_transparency),QUANTAPDF_ERROR_UNSUPPORTED);
-        const bool three_path=three_branch_candidate && draws.empty() &&
-            (is_stroke ?
-                (painted_paths.empty() && three_branch_count==1u) :
-                (!painted_paths.empty() && painted_paths[0].stroke &&
-                 painted_paths.size()<3u));
-        const bool texample_path=texample_original_profile &&
-            draws.empty() && clip_completed &&
-            commands.size()==12u && painted_paths.size()<3u &&
-            (is_stroke ? painted_paths.size()>=1u :
-                         painted_paths.empty());
-        admit(texample_path || three_path ||
-              (std::none_of(painted_paths.begin(),painted_paths.end(),
-                   [](const staged_path& p){return p.stroke;}) &&
-               (!is_stroke ||
-                (clip_completed && draws.empty() && painted_paths.empty() &&
-                 order.empty() && scoped_paints.empty() &&
-                 !saw_q_restore))),QUANTAPDF_ERROR_UNSUPPORTED);
-
-        admit(painted_paths.size()<limits.max_operations &&
-              (texample_path ||
-               (three_path && is_stroke && commands.size()==2u) ||
-               (!commands.empty() && (!is_stroke ||
-                (commands.size()>=4u && commands.size()<=9u)))) &&
-              order.size()<limits.max_operations,
-              QUANTAPDF_ERROR_UNSUPPORTED);
+        admit(!commands.empty() && painted_paths.size()<limits.max_operations &&
+              order.size()<limits.max_operations,QUANTAPDF_ERROR_UNSUPPORTED);
         staged_path item;
         item.commands=std::move(commands);
         item.fill_argb=color;
         item.fill_rule=rule;
-        item.stroke=is_stroke;
-        item.stroke_argb=stroke_rgb;
-        item.stroke_width=width;
+        item.stroke=pen!=nullptr;
+        if(pen)item.pen=*pen;
         QP_SOURCE_STAGE_ARM(3u);
         painted_paths.push_back(std::move(item));
         QP_SOURCE_STAGE_ARM(4u);
         order.push_back(1);
     }
 
-    void execute(Obj image,const matrix& ctm,const std::array<double,3>& fill)
+    void stroke_path(std::vector<quantapdf_composer_path_command>&& commands,const matrix& ctm,
+                     const quantapdf::detail::source_stroke_state& pen,clip_identity clip,
+                     quantapdf_composer_blend_mode blend)
     {
-        admit(std::none_of(painted_paths.begin(),painted_paths.end(),
-                  [](const staged_path& p){return p.stroke;}),
-              QUANTAPDF_ERROR_UNSUPPORTED);
+        paint_path(std::move(commands),pen.color.argb(),QUANTAPDF_COMPOSER_FILL_NONZERO,&pen);
+        // Points already include the page Y reflection and any text transform.
+        // Only the graphics CTM at paint time transforms the user-space pen.
+        painted_paths.back().pen_transform={ctm[0],-ctm[1],-ctm[2],ctm[3],0.0,0.0};
+        QP_SOURCE_STAGE_ARM(7u);
+        scoped_paints.push_back({clip,pen.opacity,blend});
+    }
+
+    void execute(Obj image,Obj scope,const matrix& ctm,const std::array<double,3>& fill)
+    {
         admit(order.size()<limits.max_operations,QUANTAPDF_ERROR_UNSUPPORTED);
         admit(image.isStream(),QUANTAPDF_ERROR_FORMAT);
         Obj dict = image.getDict(), subtype=dict.getKey("/Subtype");
@@ -824,7 +811,7 @@ struct admission {
         } else {
             Obj interpolation=dict.getKey("/Interpolate");
             admit(interpolation.isNull() || interpolation.isBool(),QUANTAPDF_ERROR_FORMAT);
-            auto colors=quantapdf::detail::qpdf_read_image_colors(image,resources,source_limit-source_pixels,false);
+            auto colors=quantapdf::detail::qpdf_read_image_colors(image,scope,source_limit-source_pixels,false);
             entry.width=colors.samples.width;
             entry.height=colors.samples.height;
             source_pixels+=static_cast<size_t>(entry.width)*entry.height;
@@ -844,7 +831,7 @@ struct admission {
     }
 };
 
-Obj read_source_gs_mask(Obj resources,Obj name,double& fill_alpha,
+Obj read_source_gs_mask(Obj resources,Obj name,double& fill_alpha,double& stroke_alpha,
     quantapdf_composer_blend_mode& blend,bool *text_knockout)
 {
     admit(resources.isDictionary() && name.isName(),
@@ -871,12 +858,9 @@ Obj read_source_gs_mask(Obj resources,Obj name,double& fill_alpha,
         if(!alpha.isNull()) {
             admit(alpha.isNumber(),QUANTAPDF_ERROR_FORMAT);
             const double value=alpha.getNumericValue();
-            if(std::string_view(key)=="/ca") {
-                admit(value>=0.0 && value<=1.0,QUANTAPDF_ERROR_UNSUPPORTED);
-                fill_alpha=value;
-            } else {
-                admit(value==1.0,QUANTAPDF_ERROR_UNSUPPORTED);
-            }
+            admit(value>=0.0 && value<=1.0,QUANTAPDF_ERROR_UNSUPPORTED);
+            if(std::string_view(key)=="/ca")fill_alpha=value;
+            else stroke_alpha=value;
         }
     }
     Obj bm=entry.getKey("/BM");
@@ -924,13 +908,13 @@ quantapdf_status source_text_paint(void *user,clip_identity clip,clip_identity m
       catch(std::bad_alloc const&){return QUANTAPDF_ERROR_NOMEM;}
       catch(std::length_error const&){return QUANTAPDF_ERROR_UNSUPPORTED;}
 }
-quantapdf_status source_image_paint(void *user,Obj image,
+quantapdf_status source_image_paint(void *user,Obj resources,Obj image,
     const matrix& ctm,const std::array<double,3>& fill,clip_identity clip,clip_identity mask,double opacity,
     quantapdf_composer_blend_mode blend)
 {
     auto& source=*static_cast<admission*>(user);
     try {
-        source.execute(image,ctm,fill);
+        source.execute(image,resources,ctm,fill);
         source.scoped_paints.push_back({source.image_clip(image,clip,mask),opacity,blend});
         return QUANTAPDF_OK;
     } catch(rejected const& e){return e.status;}
@@ -939,68 +923,73 @@ quantapdf_status source_image_paint(void *user,Obj image,
       catch(std::length_error const&){return QUANTAPDF_ERROR_UNSUPPORTED;}
 }
 
+void check_device_defaults(Obj resources)
+{
+    auto spaces=resources.getKey("/ColorSpace");
+    if(spaces.isNull())return;
+    admit(spaces.isDictionary());
+    admit(spaces.getKey("/DefaultRGB").isNull() && spaces.getKey("/DefaultGray").isNull(),
+          QUANTAPDF_ERROR_UNSUPPORTED);
+}
+
 class page_content_reader final : public Obj::ParserCallbacks {
     /* One q frame owns every currently interpreted graphics-state value.
      * Path construction belongs to the content stream, outside q/Q. */
     struct graphics_state {
         matrix ctm;
-        uint32_t fill,stroke;
+        device_color fill;
         clip_identity clip,mask;
-        double width,miter,fill_alpha,fill_luminosity;
+        double fill_alpha;
         quantapdf_composer_blend_mode blend;
-        int cap,join;
-        bool default_dash,rgb_exact,text_knockout;
+        bool text_knockout;
+        quantapdf::detail::source_stroke_state pen;
     };
 public:
-    explicit page_content_reader(admission& a) : target(a),content_bytes(a.content_bytes) {}
+    explicit page_content_reader(admission& a,quantapdf_qpdf_paint_index *index=nullptr) :
+        target(a),content_bytes(a.content_bytes),paint_index(index) {}
+
+    quantapdf_status charge_content(size_t size)
+    {
+        if(size>target.limits.max_content_bytes-content_bytes)return QUANTAPDF_ERROR_UNSUPPORTED;
+        content_bytes+=size;
+        return QUANTAPDF_OK;
+    }
 
     void contentSize(size_t size) override
     {
-        admit(size<=target.limits.max_content_bytes-content_bytes,QUANTAPDF_ERROR_UNSUPPORTED);
-        content_bytes+=size;
+        const auto status=charge_content(size);
+        admit(status==QUANTAPDF_OK,status);
     }
 
     void handleObject(Obj item) override
     {
-        admit(!item.isInlineImage(),QUANTAPDF_ERROR_UNSUPPORTED);
+        consume(item);
+        if(paint_index)paint_index->observe(item,target.order.size());
+    }
+
+    void consume(Obj& item)
+    {
         if(outline_reader) {
             const auto status=outline_reader->consume(item);
             admit(status==QUANTAPDF_OK,status);return;
         }
+        admit(!item.isInlineImage());
         if (!item.isOperator()) {
             admit(args.size()<6u,QUANTAPDF_ERROR_UNSUPPORTED);
             args.push_back(item);
             return;
         }
         const std::string op=item.getOperatorValue();
-        if(op=="BT") {
+        admit(op!="ID" && op!="EI");
+        if(op=="BT" || op=="Tr" || op=="BI") {
             admit(!in_mask_group,QUANTAPDF_ERROR_UNSUPPORTED);
-            admit(args.empty() && pending_path.empty() && !clip_pending,
-                  QUANTAPDF_ERROR_FORMAT);
-            admit(target.ordered_scene(),QUANTAPDF_ERROR_UNSUPPORTED);
-            QP_SOURCE_STAGE_ARM(8u);
-            std::vector<quantapdf::detail::source_text_seed> scoped_saved;
-            scoped_saved.reserve(stack.size());
-            for(const auto& state:stack) {
-                scoped_saved.push_back({state.ctm,state.fill,state.clip,state.mask,
-                    state.fill_alpha,state.blend,state.text_knockout});
+            admit(pending_path.empty() && !clip_pending);
+            begin_mixed_content();
+            for(auto& arg:args) {
+                const auto status=outline_reader->consume(arg);
+                admit(status==QUANTAPDF_OK,status);
             }
-            const auto setup=quantapdf::detail::make_source_text_outlines(
-                target.resources,target.viewport_left,target.viewport_bottom,target.exact_page_h,
-                target.text_outline_swap_axes,
-                {current,fill_argb,clip_active,mask_active,fill_alpha,blend,text_knockout},
-                scoped_saved,
-                {this,
-                 [](void *u,clip_identity clip,clip_identity mask,double opacity,quantapdf_composer_blend_mode mode){
-                     return source_text_paint(&static_cast<page_content_reader*>(u)->target,clip,mask,opacity,mode);
-                 },
-                 [](void *u,Obj image,const matrix& ctm,const std::array<double,3>& fill,
-                    clip_identity clip,clip_identity mask,double opacity,quantapdf_composer_blend_mode mode){
-                     return source_image_paint(&static_cast<page_content_reader*>(u)->target,
-                         image,ctm,fill,clip,mask,opacity,mode);
-                 },
-                 text_graphics_state,text_path},outline_reader);
-            admit(setup==QUANTAPDF_OK,setup);
+            args.clear();
             const auto status=outline_reader->consume(item);
             admit(status==QUANTAPDF_OK,status);return;
         }
@@ -1043,12 +1032,6 @@ public:
             admit(recognized,QUANTAPDF_ERROR_UNSUPPORTED);
         }
 
-        if(!target.three_branch_candidate &&
-           !target.texample_original_profile &&
-           std::any_of(target.painted_paths.begin(),
-                       target.painted_paths.end(),
-                       [](const staged_path& p){return p.stroke;}))
-            throw rejected{QUANTAPDF_ERROR_UNSUPPORTED};
         /* After precisely three paints, only original Q pops may
          * occur. Unsupported late resources must not be suppressed. */
         if(target.three_branch_candidate &&
@@ -1057,37 +1040,7 @@ public:
 
         if(clip_pending && op!="n")
             throw rejected{QUANTAPDF_ERROR_UNSUPPORTED};
-        if((op=="M" || op=="d")) {
-            if(op=="M") {
-                admit(args.size()==1u,QUANTAPDF_ERROR_UNSUPPORTED);
-                const double miter=finite_number(args[0]);
-                admit(miter>=1.0 && miter<=1000000.0,
-                      QUANTAPDF_ERROR_UNSUPPORTED);
-                stroke_miter=miter;
-            } else {
-                admit(args.size()==2u && args[0].isArray(),
-                      QUANTAPDF_ERROR_UNSUPPORTED);
-                const int count=args[0].getArrayNItems();
-                admit(count>=0 && count<=16,
-                      QUANTAPDF_ERROR_UNSUPPORTED);
-                const double phase=finite_number(args[1]);
-                admit(phase>=0.0 && phase<=1000000.0,
-                      QUANTAPDF_ERROR_UNSUPPORTED);
-                double sum=0.0;
-                for(int i=0;i<count;++i) {
-                    const double length=
-                        finite_number(args[0].getArrayItem(i));
-                    admit(length>=0.0 && length<=1000000.0 &&
-                          sum<=1000000.0-length,
-                          QUANTAPDF_ERROR_UNSUPPORTED);
-                    sum+=length;
-                }
-                admit(count==0 || sum>0.0,
-                      QUANTAPDF_ERROR_UNSUPPORTED);
-
-                    stroke_default_dash=count==0 && phase==0.0;
-            }
-        } else if (op=="q") {
+        if(op=="q") {
             admit(args.empty());
             if(target.texample_original_profile) {
                 admit(texample_original_ctm && texample_qdepth<4u &&
@@ -1099,13 +1052,9 @@ public:
                 ++texample_qdepth;
                 ++target.texample_q_count;
             }
-            /* A real Stroke inside saved scopes still needs the general
-             * Stroke sampler; every parsed state value is nevertheless saved. */
-            saw_saved_scope=true;
             QP_SOURCE_STACK_GROW(stack);
-            stack.push_back({current,fill_argb,stroke_argb,clip_active,mask_active,
-                stroke_width,stroke_miter,fill_alpha,fill_luminosity,blend,stroke_cap,stroke_join,
-                stroke_default_dash,stroke_rgb_exact,text_knockout});
+            stack.push_back({current,fill,clip_active,mask_active,
+                fill_alpha,blend,text_knockout,pen});
         } else if(op=="Q") {
             admit(args.empty() && !stack.empty());
             if(target.texample_original_profile) {
@@ -1120,16 +1069,10 @@ public:
                 --texample_qdepth;
                 ++target.texample_Q_count;
             }
-            const graphics_state saved=stack.back();stack.pop_back();
-            const bool was_clipped=clip_active!=0u;
-            current=saved.ctm;fill_argb=saved.fill;clip_active=saved.clip;mask_active=saved.mask;
-            stroke_argb=saved.stroke;stroke_width=saved.width;stroke_miter=saved.miter;
-            fill_alpha=saved.fill_alpha;fill_luminosity=saved.fill_luminosity;blend=saved.blend;
-            stroke_cap=saved.cap;stroke_join=saved.join;
-            stroke_default_dash=saved.default_dash;stroke_rgb_exact=saved.rgb_exact;
-            text_knockout=saved.text_knockout;
-            if(target.clip_completed && was_clipped && !clip_active)
-                target.saw_q_restore=true;
+            auto saved=std::move(stack.back());stack.pop_back();
+            current=saved.ctm;fill=saved.fill;clip_active=saved.clip;mask_active=saved.mask;
+            fill_alpha=saved.fill_alpha;blend=saved.blend;
+            text_knockout=saved.text_knockout;pen=std::move(saved.pen);
         } else if(op=="cm") {
             admit(args.size()==6u);
             matrix next;
@@ -1162,19 +1105,124 @@ public:
                current[2]==0.0 && current[3]==-1.0 &&
                current[4]==0.0 && current[5]==600.0)
                 target.three_branch_candidate=true;
+        } else if(op=="gs") {
+            admit(args.size()==1u && args[0].isName(),QUANTAPDF_ERROR_UNSUPPORTED);
+            apply_gs(target.resources,args[0],current,mask_active,fill_alpha,pen.opacity,blend,&text_knockout);
+        } else if(op=="Do") {
+            admit(!in_mask_group,QUANTAPDF_ERROR_UNSUPPORTED);
+            admit(args.size()==1u && args[0].isName() &&
+                  pending_path.empty() && !clip_pending);
+            admit(target.resources.isDictionary(),QUANTAPDF_ERROR_FORMAT);
+            Obj xobjects=target.resources.getKey("/XObject");
+            admit(xobjects.isDictionary(),QUANTAPDF_ERROR_FORMAT);
+            Obj named=xobjects.getKey(args[0].getName());
+            admit(named.isStream());
+            if(named.getDict().getKey("/Subtype").isNameAndEquals("/Form")) {
+                begin_mixed_content();
+                const auto status=outline_reader->draw_form(named);
+                admit(status==QUANTAPDF_OK,status);
+            } else {
+                target.execute(named,target.resources,current,fill.rgb);
+                QP_SOURCE_STAGE_ARM(6u);
+                target.scoped_paints.push_back({target.image_clip(named,clip_active,mask_active),fill_alpha,blend});
+            }
+        } else {
+            path_operator(target.resources,op,args);
+        }
+        args.clear();
+    }
+
+    // Both sides of BT use these original operands and this path interpreter.
+    // The text reader supplies its current paint state, without replaying tokens.
+    static quantapdf_status text_path(void *user,Obj resources,const std::string& op,
+        const std::vector<Obj>& operands,quantapdf::detail::source_text_seed& state,
+        clip_identity *after)
+    {
+        auto& reader=*static_cast<page_content_reader*>(user);
+        try {
+            reader.current=state.ctm;reader.fill=state.fill;
+            reader.clip_active=state.clip_id;reader.mask_active=state.mask_clip_id;
+            reader.fill_alpha=state.opacity;reader.blend=state.blend;
+            reader.pen=std::move(state.pen);
+            reader.path_operator(resources,op,operands);
+            state.fill=reader.fill;
+            state.pen=std::move(reader.pen);
+            *after=reader.clip_active;
+            return QUANTAPDF_OK;
+        } catch(rejected const& e){return e.status;}
+          catch(std::bad_alloc const&){return QUANTAPDF_ERROR_NOMEM;}
+          catch(std::length_error const&){return QUANTAPDF_ERROR_UNSUPPORTED;}
+    }
+    void set_color(Obj resources,const std::string& op,const std::vector<Obj>& operands,bool stroke)
+    {
+        auto& color=stroke?pen.color:fill;
+        auto space=color.space;
+        const bool select=op=="CS" || op=="cs";
+        if(select) {
+            admit(operands.size()==1u && operands.front().isName());
+            auto value=operands.front();
+            const auto status=quantapdf::detail::resolve_color_space(value,resources);
+            admit(status==QUANTAPDF_OK,status);
+            space=quantapdf::detail::device_space_of(value);
+            admit(space!=device_space::unknown,QUANTAPDF_ERROR_UNSUPPORTED);
+        } else if(op=="G" || op=="g")space=device_space::gray;
+        else if(op=="RG" || op=="rg")space=device_space::rgb;
+        else if(op=="K" || op=="k")space=device_space::cmyk;
+        if(space==device_space::cmyk)
+            admit(!quantapdf::detail::has_default_cmyk(resources),QUANTAPDF_ERROR_UNSUPPORTED);
+        if(select) {
+            // All three device spaces start at black, including CMYK's
+            // initial (0,0,0,1). The next SC/sc uses the selected arity.
+            color={space,{}};
+            return;
+        }
+        admit(operands.size()==static_cast<size_t>(space),
+              stroke?QUANTAPDF_ERROR_UNSUPPORTED:QUANTAPDF_ERROR_FORMAT);
+        std::array<double,4> components{};
+        for(size_t i=0;i<operands.size();++i)components[i]=unit_component(operands[i]);
+        color.set(space,components);
+    }
+    void path_operator(Obj resources,const std::string& op,const std::vector<Obj>& args)
+    {
+        if((op=="M" || op=="d")) {
+            if(op=="M") {
+                admit(args.size()==1u,QUANTAPDF_ERROR_UNSUPPORTED);
+                const double miter=finite_number(args[0]);
+                admit(miter>=1.0 && miter<=1000000.0,
+                      QUANTAPDF_ERROR_UNSUPPORTED);
+                pen.miter=miter;
+            } else {
+                admit(args.size()==2u && args[0].isArray(),
+                      QUANTAPDF_ERROR_UNSUPPORTED);
+                const int count=args[0].getArrayNItems();
+                admit(count>=0 && count<=64,
+                      QUANTAPDF_ERROR_UNSUPPORTED);
+                const double phase=finite_number(args[1]);
+                admit(phase>=0.0 && phase<=1000000.0,
+                      QUANTAPDF_ERROR_UNSUPPORTED);
+                pen.dash.clear();
+                pen.dash.reserve(static_cast<size_t>(count));
+                double sum=0.0;
+                for(int i=0;i<count;++i) {
+                    const double length=
+                        finite_number(args[0].getArrayItem(i));
+                    admit(length>=0.0 && length<=1000000.0 &&
+                          sum<=1000000.0-length,
+                          QUANTAPDF_ERROR_UNSUPPORTED);
+                    pen.dash.push_back(static_cast<float>(length));
+                    sum+=length;
+                }
+                admit(count==0 || sum>0.0,
+                      QUANTAPDF_ERROR_UNSUPPORTED);
+                pen.phase=count==0?0.0f:static_cast<float>(phase);
+            }
         } else if((op=="w" || op=="J" || op=="j")) {
-            /* Stroking-only graphics-state parameters have no effect
-             * on Fill-only or blank Source profiles. The explicitly
-             * selected complete Stroke profiles validate these same
-             * state values before publishing their owned graph.
-             * Admit strictly typed bounded originals, but allocate
-             * no extra GS/Clip resource or hidden paint layer. */
             admit(args.size()==1u,QUANTAPDF_ERROR_UNSUPPORTED);
             if(op=="w") {
                 const double width=finite_number(args[0]);
                 admit(width>=0.0 && width<=1000000.0,
                       QUANTAPDF_ERROR_UNSUPPORTED);
-                stroke_width=width;
+                pen.width=width;
                 if(target.texample_original_profile) {
                     admit(texample_original_ctm &&
                           texample_qdepth==1u &&
@@ -1189,122 +1237,36 @@ public:
                 const auto style=args[0].getIntValue();
                 admit(style>=0ll && style<=2ll,
                       QUANTAPDF_ERROR_UNSUPPORTED);
-                if(op=="J")stroke_cap=static_cast<int>(style);
-                else stroke_join=static_cast<int>(style);
+                if(op=="J")pen.cap=static_cast<int>(style);
+                else pen.join=static_cast<int>(style);
             }
-        } else if(op=="gs") {
-            admit(args.size()==1u && args[0].isName(),QUANTAPDF_ERROR_UNSUPPORTED);
-            apply_gs(args[0],current,mask_active,fill_alpha,blend,&text_knockout);
-        } else if(op=="Do") {
-            admit(!in_mask_group,QUANTAPDF_ERROR_UNSUPPORTED);
-            admit(args.size()==1u && args[0].isName() &&
-                  pending_path.empty() && !clip_pending);
-            admit(target.resources.isDictionary(),QUANTAPDF_ERROR_FORMAT);
-            Obj xobjects=target.resources.getKey("/XObject");
-            admit(xobjects.isDictionary(),QUANTAPDF_ERROR_FORMAT);
-            Obj named=xobjects.getKey(args[0].getName());
-            admit(!named.isNull(),QUANTAPDF_ERROR_FORMAT);
-            target.execute(named,current,quantapdf::detail::source_rgb_channels(fill_argb));
-            QP_SOURCE_STAGE_ARM(6u);
-            target.scoped_paints.push_back({target.image_clip(named,clip_active,mask_active),fill_alpha,blend});
-        } else if(op=="rg") {
-            admit(args.size()==3u);
-            uint32_t rgb=0u;
-            std::array<double,3u> channels;
-            for(size_t i=0u;i<channels.size();++i) {
-                channels[i]=unit_component(args[i]);
-                const auto component=static_cast<uint32_t>(std::floor(channels[i]*255.0+0.5));
-                rgb|=component << (16u-8u*i);
-            }
-            if(in_mask_group)fill_luminosity=rgb_luminosity(channels);
-            fill_argb=UINT32_C(0xff000000)|rgb;
+        } else if(quantapdf::detail::stroke_color_operator(op)) {
+            if(op=="CS" || op=="SC" || op=="SCN")
+                admit(target.ordered_scene() && !in_mask_group,QUANTAPDF_ERROR_UNSUPPORTED);
+            set_color(resources,op,args,true);
             if(target.texample_original_profile) {
-                admit(texample_original_ctm &&
-                      texample_qdepth==4u &&
-                      target.texample_stage==1u &&
-                      target.texample_orange_count==0u &&
-                      fill_argb==UINT32_C(0xffff8000),
-                      QUANTAPDF_ERROR_UNSUPPORTED);
-                ++target.texample_orange_count;
-            }
-        } else if(op=="g") {
-            admit(args.size()==1u);
-            const double channel=unit_component(args[0]);
-            if(in_mask_group)fill_luminosity=channel;
-            const uint32_t gray=static_cast<uint32_t>(
-                std::floor(channel*255.0+0.5));
-            fill_argb=UINT32_C(0xff000000) |
-                (gray<<16u) | (gray<<8u) | gray;
-            if(target.texample_original_profile) {
-                admit(target.texample_stage==0u &&
-                      texample_qdepth==1u &&
-                      target.texample_gray_count==0u &&
-                      gray==0u,QUANTAPDF_ERROR_UNSUPPORTED);
-                ++target.texample_gray_count;
-            }
-        } else if((op=="G" || op=="RG" || op=="K")) {
-            const size_t count=op=="G"?1u:(op=="RG"?3u:4u);
-            admit(args.size()==count,QUANTAPDF_ERROR_UNSUPPORTED);
-            uint32_t rgb=0u;
-            bool exact=op=="RG" || op=="G";
-            for(size_t i=0u;i<count;++i) {
-                const double component=finite_number(args[i]);
-                admit(component>=0.0 && component<=1.0,
-                      QUANTAPDF_ERROR_UNSUPPORTED);
-                if(op=="G") {
-                    exact=component==0.0 || component==1.0;
-                    rgb=component==1.0?UINT32_C(0x00ffffff):0u;
-                } else if(op=="RG") {
-                    exact=exact && (component==0.0 || component==1.0);
-                    rgb|=(component==1.0?255u:0u) << (16u-8u*i);
-                }
-            }
-            /* Binary DeviceGray is exact RGB state before any q saves it.
-             * Other Gray/CMYK strokes still need broader color admission. */
-            stroke_rgb_exact=exact;
-            if(target.texample_original_profile) {
-                admit(op=="G" && args.size()==1u &&
-                      finite_number(args[0])==0.0 &&
-                      texample_qdepth==1u &&
-                      target.texample_stage==0u &&
-                      target.texample_stroke_gray_count==0u,
-                      QUANTAPDF_ERROR_UNSUPPORTED);
-                exact=true;
-                rgb=0u;
+                admit(op=="G" && pen.color.rgb[0]==0.0 &&
+                      texample_qdepth==1u && target.texample_stage==0u &&
+                      target.texample_stroke_gray_count==0u,QUANTAPDF_ERROR_UNSUPPORTED);
                 ++target.texample_stroke_gray_count;
             }
-            stroke_rgb_exact=exact;
-            if(exact)stroke_argb=UINT32_C(0xff000000)|rgb;
-        } else {
-            path_operator(op,args);
-        }
-        args.clear();
-    }
-
-    // Both sides of BT use these original operands and this path interpreter.
-    // The text reader supplies its current paint state, without replaying tokens.
-    static quantapdf_status text_path(void *user,const std::string& op,
-        const std::vector<Obj>& operands,quantapdf::detail::source_text_seed state,
-        clip_identity *after)
-    {
-        auto& reader=*static_cast<page_content_reader*>(user);
-        try {
-            reader.current=state.ctm;reader.fill_argb=state.argb;
-            reader.clip_active=state.clip_id;reader.mask_active=state.mask_clip_id;
-            reader.fill_alpha=state.opacity;reader.blend=state.blend;
-            reader.path_operator(op,operands);
-            *after=reader.clip_active;
-            return QUANTAPDF_OK;
-        } catch(rejected const& e){return e.status;}
-          catch(std::bad_alloc const&){return QUANTAPDF_ERROR_NOMEM;}
-          catch(std::length_error const&){return QUANTAPDF_ERROR_UNSUPPORTED;}
-    }
-    void path_operator(const std::string& op,const std::vector<Obj>& args)
-    {
-        if(op=="BT") {
-            // A Text object starts at page-description level, outside a path.
-            admit(args.empty() && pending_path.empty() && !clip_pending,
-                  QUANTAPDF_ERROR_FORMAT);
+        } else if(quantapdf::detail::fill_color_operator(op)) {
+            if(op!="g" && op!="rg")
+                admit(target.ordered_scene() && !in_mask_group,QUANTAPDF_ERROR_UNSUPPORTED);
+            set_color(resources,op,args,false);
+            if(target.texample_original_profile) {
+                if(op=="rg") {
+                    admit(texample_original_ctm && texample_qdepth==4u &&
+                          target.texample_stage==1u && target.texample_orange_count==0u &&
+                          fill.argb()==UINT32_C(0xffff8000),QUANTAPDF_ERROR_UNSUPPORTED);
+                    ++target.texample_orange_count;
+                } else {
+                    admit(target.texample_stage==0u && texample_qdepth==1u &&
+                          target.texample_gray_count==0u && fill.argb()==UINT32_C(0xff000000),
+                          QUANTAPDF_ERROR_UNSUPPORTED);
+                    ++target.texample_gray_count;
+                }
+            }
         } else if(op=="m") {
             admit(args.size()==2u && !clip_pending,
                   QUANTAPDF_ERROR_UNSUPPORTED);
@@ -1373,6 +1335,27 @@ public:
             append_point(QUANTAPDF_COMPOSER_PATH_LINE_TO,x+w,y+h);
             append_point(QUANTAPDF_COMPOSER_PATH_LINE_TO,x,y+h);
             close_path();
+        } else if(target.ordered_scene() && (op=="S" || op=="s" ||
+                  op=="B" || op=="B*" || op=="b" || op=="b*")) {
+            admit(args.empty() && !clip_pending && !in_mask_group,
+                  QUANTAPDF_ERROR_UNSUPPORTED);
+            if(pending_path.empty())return;
+            if(op=="s" || op=="b" || op=="b*")close_path();
+            const auto clip=target.paint_clip(clip_active,mask_active);
+            if(op!="S" && op!="s") {
+                // Fill closes open contours only for its winding test. The
+                // following stroke keeps the authored endpoints and caps.
+                target.paint_path(pending_path,fill.argb(),op.back()=='*'?
+                    QUANTAPDF_COMPOSER_FILL_EVEN_ODD:QUANTAPDF_COMPOSER_FILL_NONZERO);
+                QP_SOURCE_STAGE_ARM(7u);
+                target.scoped_paints.push_back({clip,fill_alpha,blend});
+            }
+            finish_contours(true);
+            target.stroke_path(std::move(pending_path),current,pen,clip,blend);
+            if(op!="S" && op!="s" && (fill_alpha!=1.0 || pen.opacity!=1.0 ||
+               mask_active!=0u || blend!=QUANTAPDF_COMPOSER_BLEND_NORMAL))
+                target.finish_knockout(2u);
+            clear_path();
         } else if(op=="S") {
             if(target.texample_original_profile) {
                 admit(args.empty() &&
@@ -1380,16 +1363,16 @@ public:
                        target.texample_stage==3u) &&
                       texample_qdepth==2u && clip_active==0u &&
                       target.clip_completed && !clip_pending &&
-                      stroke_rgb_exact &&
-                      stroke_argb==UINT32_C(0xff000000) &&
-                      stroke_width==0.3985 &&
-                      stroke_cap==0 && stroke_join==0 &&
-                      stroke_miter==10.0 && stroke_default_dash,
+                      pen.color.space!=device_space::cmyk &&
+                      pen.color.argb()==UINT32_C(0xff000000) &&
+                      pen.width==0.3985 &&
+                      pen.cap==0 && pen.join==0 &&
+                      pen.miter==10.0 && pen.dash.empty(),
                       QUANTAPDF_ERROR_UNSUPPORTED);
                 texample_complete_group();
                 target.paint_path(std::move(pending_path),
-                    fill_argb,QUANTAPDF_COMPOSER_FILL_NONZERO,
-                    true,stroke_argb,0.3985f);
+                    fill.argb(),QUANTAPDF_COMPOSER_FILL_NONZERO,
+                    &pen);
                 QP_SOURCE_STAGE_ARM(7u);
                 target.scoped_paints.push_back({});
                 ++target.texample_stage;
@@ -1405,61 +1388,31 @@ public:
                   pending_path[1].kind==QUANTAPDF_COMPOSER_PATH_LINE_TO &&
                   pending_path[0].point1.y==pending_path[1].point1.y &&
                   pending_path[0].point1.x!=pending_path[1].point1.x &&
-                  stroke_rgb_exact &&
-                  stroke_argb==UINT32_C(0xffff0000) &&
-                  stroke_width==1.0 && stroke_cap==0 && stroke_join==0 &&
-                  stroke_miter==10.0 && stroke_default_dash &&
+                  pen.color.space!=device_space::cmyk &&
+                  pen.color.argb()==UINT32_C(0xffff0000) &&
+                  pen.width==1.0 && pen.cap==0 && pen.join==0 &&
+                  pen.miter==10.0 && pen.dash.empty() &&
                   current[0]==1.0 && current[1]==0.0 &&
                   current[2]==0.0 && current[3]==-1.0,
                   QUANTAPDF_ERROR_UNSUPPORTED);
-            target.paint_path(std::move(pending_path),fill_argb,
-                QUANTAPDF_COMPOSER_FILL_NONZERO,true,stroke_argb);
+            target.paint_path(std::move(pending_path),fill.argb(),
+                QUANTAPDF_COMPOSER_FILL_NONZERO,&pen);
             QP_SOURCE_STAGE_ARM(7u);
             target.scoped_paints.push_back({target.paint_clip(clip_active,mask_active),fill_alpha});
             clear_path();
             }
-        } else if(op=="s") {
-            /* PDF s implicitly closes then strokes a single triangle.
-             * Only one actual W/n Clip, 1px butt/miter/solid and an
-             * exact DeviceRGB color can be passed to the EXISTING C11
-             * bounded clipped-Stroke sampler. All other cases refuse. */
-            admit(args.empty() && target.clip_completed &&
-                  clip_active==1u && !clip_pending &&
-                  target.clips.size()==1u && !target.saw_q_restore &&
-                  !saw_saved_scope && pending_path.size()==3u &&
-                  contour_count==1u && !closed &&
-                  pending_path[0].kind==QUANTAPDF_COMPOSER_PATH_MOVE_TO &&
-                  pending_path[1].kind==QUANTAPDF_COMPOSER_PATH_LINE_TO &&
-                  pending_path[2].kind==QUANTAPDF_COMPOSER_PATH_LINE_TO &&
-                  bounded_clip_path(target.first_clip().commands) &&
-                  /* Original CTM must preserve physical line width:
-                   * stage_point transforms the centerline, but the
-                   * existing 1px C11 stroke sampler does not scale
-                   * its half-width. Translation alone is harmless. */
-                  current[0]==1.0 && current[1]==0.0 &&
-                  current[2]==0.0 && current[3]==1.0 &&
-                  stroke_rgb_exact && stroke_width==1.0 &&
-                  stroke_cap==0 && stroke_join==0 &&
-                  stroke_miter==10.0 && stroke_default_dash,
-                  QUANTAPDF_ERROR_UNSUPPORTED);
-            close_path();
-            target.paint_path(std::move(pending_path),fill_argb,
-                QUANTAPDF_COMPOSER_FILL_NONZERO,true,stroke_argb);
-            QP_SOURCE_STAGE_ARM(7u);
-            target.scoped_paints.push_back({target.paint_clip(clip_active,mask_active),fill_alpha});
-            clear_path();
-        } else if((op=="f" || op=="f*")) {
+        } else if(op=="f" || op=="F" || op=="f*") {
             if(target.texample_original_profile) {
                 admit(op=="f*" && args.empty() &&
                       target.texample_stage==1u &&
                       texample_qdepth==4u && clip_active==1u &&
                       target.clip_completed && !clip_pending &&
-                      fill_argb==UINT32_C(0xffff8000) &&
+                      fill.argb()==UINT32_C(0xffff8000) &&
                       target.draws.empty() &&
                       target.painted_paths.empty(),
                       QUANTAPDF_ERROR_UNSUPPORTED);
                 texample_complete_group();
-                target.paint_path(std::move(pending_path),fill_argb,
+                target.paint_path(std::move(pending_path),fill.argb(),
                     QUANTAPDF_COMPOSER_FILL_EVEN_ODD);
                 QP_SOURCE_STAGE_ARM(7u);
                 target.scoped_paints.push_back({1u});
@@ -1477,13 +1430,14 @@ public:
                       target.three_branch_count==
                           target.painted_paths.size()+1u &&
                       clip_active==target.three_branch_count+1u &&
-                      fill_argb==UINT32_C(0xff0000ff),
+                      fill.argb()==UINT32_C(0xff0000ff),
                       QUANTAPDF_ERROR_UNSUPPORTED);
-            if (!closed) close_path();
-            target.paint_path(std::move(pending_path),fill_argb,
-                op=="f" ? QUANTAPDF_COMPOSER_FILL_NONZERO :
+            finish_contours(false);
+            target.paint_path(std::move(pending_path),fill.argb(),
+                op!="f*" ? QUANTAPDF_COMPOSER_FILL_NONZERO :
                           QUANTAPDF_COMPOSER_FILL_EVEN_ODD);
-            target.painted_paths.back().luminosity=fill_luminosity;
+            if(in_mask_group)target.painted_paths.back().luminosity=
+                fill.space==device_space::gray?fill.rgb[0]:rgb_luminosity(fill.rgb);
             QP_SOURCE_STAGE_ARM(7u);
             target.scoped_paints.push_back({target.paint_clip(clip_active,mask_active),fill_alpha,blend});
             clear_path();
@@ -1585,7 +1539,6 @@ public:
     {
         if(outline_reader) {
             const auto status=outline_reader->finish();admit(status==QUANTAPDF_OK,status);
-            admit(pending_path.empty() && !clip_pending,QUANTAPDF_ERROR_FORMAT);
             target.text_outline_paints=outline_reader->paints();
             return;
         }
@@ -1613,11 +1566,127 @@ private:
     page_content_reader(admission& group,size_t& bytes,const matrix& ctm) :
         target(group),content_bytes(bytes),in_mask_group(true),current(ctm) {}
 
-    void apply_gs(Obj name,const matrix& ctm,clip_identity& active,double& opacity,
+    // The first BT, Tr, BI or Form hands the rest of this stream to the mixed
+    // interpreter. All nested readers share its font and ordered paint owners.
+    void begin_mixed_content()
+    {
+        admit(target.ordered_scene(),QUANTAPDF_ERROR_UNSUPPORTED);
+        QP_SOURCE_STAGE_ARM(8u);
+        std::vector<quantapdf::detail::source_text_seed> scoped_saved;
+        scoped_saved.reserve(stack.size());
+        for(auto& state:stack) {
+            scoped_saved.push_back({state.ctm,state.fill,state.clip,state.mask,
+                state.fill_alpha,state.blend,state.text_knockout,std::move(state.pen)});
+        }
+        const auto setup=quantapdf::detail::make_source_text_outlines(
+            target.resources,target.viewport_left,target.viewport_bottom,target.exact_page_h,
+            target.text_outline_swap_axes,
+            {current,fill,clip_active,mask_active,fill_alpha,blend,text_knockout,std::move(pen)},
+            scoped_saved,
+            {this,
+             [](void *u,clip_identity clip,clip_identity mask,double opacity,quantapdf_composer_blend_mode mode){
+                 return source_text_paint(&static_cast<page_content_reader*>(u)->target,clip,mask,opacity,mode);
+             },
+             [](void *u,Obj resources,Obj image,const matrix& ctm,const std::array<double,3>& fill,
+                clip_identity clip,clip_identity mask,double opacity,quantapdf_composer_blend_mode mode){
+                 return source_image_paint(&static_cast<page_content_reader*>(u)->target,
+                     resources,image,ctm,fill,clip,mask,opacity,mode);
+             },
+             text_graphics_state,text_path,enter_form,
+             [](void *u,size_t bytes){return static_cast<page_content_reader*>(u)->charge_content(bytes);},
+             [](void *u){
+                 const auto& r=*static_cast<page_content_reader*>(u);
+                 return r.pending_path.empty() && !r.clip_pending?QUANTAPDF_OK:QUANTAPDF_ERROR_FORMAT;
+             },text_clip,text_stroke,
+             [](void *u,size_t count){
+                 static_cast<page_content_reader*>(u)->target.finish_knockout(count);
+             },paint_index && paint_index->nested?paint_index:nullptr,
+             [](void *u){return static_cast<page_content_reader*>(u)->target.order.size();}},outline_reader);
+        admit(setup==QUANTAPDF_OK,setup);
+    }
+
+    static quantapdf_status text_stroke(void *user,
+        std::vector<quantapdf_composer_path_command>&& commands,const matrix& ctm,
+        const quantapdf::detail::source_stroke_state& pen,clip_identity clip,clip_identity mask,
+        quantapdf_composer_blend_mode blend)
+    {
+        auto& page=static_cast<page_content_reader*>(user)->target;
+        try {
+            page.stroke_path(std::move(commands),ctm,pen,page.paint_clip(clip,mask),blend);
+            return QUANTAPDF_OK;
+        } catch(rejected const& e){return e.status;}
+    }
+
+    static quantapdf_status text_clip(void *user,
+        std::vector<quantapdf_composer_path_command>&& commands,clip_identity& clip)
+    {
+        auto& page=static_cast<page_content_reader*>(user)->target;
+        try {
+            clip=page.define_clip(std::move(commands),QUANTAPDF_COMPOSER_FILL_NONZERO,clip,true);
+            return QUANTAPDF_OK;
+        } catch(rejected const& e){return e.status;}
+    }
+
+    static void check_form(Obj dict)
+    {
+        Obj type=dict.getKey("/Type"),form_type=dict.getKey("/FormType");
+        admit((type.isNull() || type.isNameAndEquals("/XObject")) &&
+              dict.getKey("/Subtype").isNameAndEquals("/Form") &&
+              (form_type.isNull() || (form_type.isInteger() && form_type.getIntValue()==1)) &&
+              dict.getKey("/OC").isNull() && dict.getKey("/Ref").isNull() &&
+              dict.getKey("/OPI").isNull() && dict.getKey("/F").isNull() &&
+              dict.getKey("/FFilter").isNull() && dict.getKey("/FDecodeParms").isNull(),
+              QUANTAPDF_ERROR_UNSUPPORTED);
+    }
+    static matrix form_matrix(Obj dict,const matrix& ctm)
+    {
+        Obj transform=dict.getKey("/Matrix");
+        if(transform.isNull())return ctm;
+        admit(transform.isArray() && transform.getArrayNItems()==6);
+        matrix placement;
+        for(size_t i=0u;i<placement.size();++i)
+            placement[i]=finite_number(transform.getArrayItem(static_cast<int>(i)));
+        return concat(ctm,placement);
+    }
+    clip_identity form_clip(Obj bbox,clip_identity parent)
+    {
+        admit(bbox.isArray() && bbox.getArrayNItems()==4);
+        const double x0=finite_number(bbox.getArrayItem(0)),y0=finite_number(bbox.getArrayItem(1)),
+                     x1=finite_number(bbox.getArrayItem(2)),y1=finite_number(bbox.getArrayItem(3));
+        // Transform the four actual corners, including for sheared Forms.
+        begin_contour();
+        append_point(QUANTAPDF_COMPOSER_PATH_MOVE_TO,x0,y0);
+        append_point(QUANTAPDF_COMPOSER_PATH_LINE_TO,x1,y0);
+        append_point(QUANTAPDF_COMPOSER_PATH_LINE_TO,x1,y1);
+        append_point(QUANTAPDF_COMPOSER_PATH_LINE_TO,x0,y1);
+        close_path();
+        const auto clip=target.define_clip(std::move(pending_path),QUANTAPDF_COMPOSER_FILL_NONZERO,parent);
+        clear_path();
+        return clip;
+    }
+    static quantapdf_status enter_form(void *user,Obj dict,Obj& resources,matrix& ctm,clip_identity& clip)
+    {
+        auto& r=*static_cast<page_content_reader*>(user);
+        try {
+            check_form(dict);
+            admit(dict.getKey("/Group").isNull(),QUANTAPDF_ERROR_UNSUPPORTED);
+            auto own=dict.getKey("/Resources");
+            if(!own.isNull()) {
+                admit(own.isDictionary());
+                check_device_defaults(own);
+                resources=own;
+            }
+            ctm=form_matrix(dict,ctm);
+            r.current=ctm;
+            clip=r.form_clip(dict.getKey("/BBox"),clip);
+            return QUANTAPDF_OK;
+        } catch(rejected const& e){return e.status;}
+    }
+    void apply_gs(Obj resources,Obj name,const matrix& ctm,clip_identity& active,double& opacity,double& stroke_opacity,
         quantapdf_composer_blend_mode& mode,bool *knockout)
     {
-        Obj mask=read_source_gs_mask(target.resources,name,opacity,mode,knockout);
-        if(mode!=QUANTAPDF_COMPOSER_BLEND_NORMAL || (!in_mask_group && opacity!=1.0)) {
+        Obj mask=read_source_gs_mask(resources,name,opacity,stroke_opacity,mode,knockout);
+        if(mode!=QUANTAPDF_COMPOSER_BLEND_NORMAL || (!in_mask_group && (opacity!=1.0 || stroke_opacity!=1.0))) {
             admit(!in_mask_group && target.ordered_scene(),QUANTAPDF_ERROR_UNSUPPORTED);
             target.has_paint_transparency=true;
         }
@@ -1627,15 +1696,15 @@ private:
             return;
         }
         admit(!in_mask_group && target.ordered_scene(),QUANTAPDF_ERROR_UNSUPPORTED);
-        active=parse_mask_group(mask,ctm);
+        active=parse_mask_group(mask,ctm,resources);
         target.has_mask_groups=true;
     }
 
-    static quantapdf_status text_graphics_state(void *user,Obj name,const matrix& ctm,
-        clip_identity *mask,double *opacity,quantapdf_composer_blend_mode *blend,bool *knockout)
+    static quantapdf_status text_graphics_state(void *user,Obj resources,Obj name,const matrix& ctm,
+        clip_identity *mask,double *opacity,double *stroke_opacity,quantapdf_composer_blend_mode *blend,bool *knockout)
     {
         try {
-            static_cast<page_content_reader*>(user)->apply_gs(name,ctm,*mask,*opacity,*blend,knockout);
+            static_cast<page_content_reader*>(user)->apply_gs(resources,name,ctm,*mask,*opacity,*stroke_opacity,*blend,knockout);
             return QUANTAPDF_OK;
         } catch(rejected const& e){return e.status;}
           catch(quantapdf::detail::image_stream_error const& e){return e.status;}
@@ -1643,7 +1712,7 @@ private:
           catch(std::length_error const&){return QUANTAPDF_ERROR_UNSUPPORTED;}
     }
 
-    clip_identity parse_mask_group(Obj mask,const matrix& ctm)
+    clip_identity parse_mask_group(Obj mask,const matrix& ctm,Obj parent_resources)
     {
         for(const auto& key:mask.getKeys())
             admit(key=="/Type" || key=="/S" || key=="/G" || key=="/BC" || key=="/TR",
@@ -1656,13 +1725,8 @@ private:
               QUANTAPDF_ERROR_UNSUPPORTED);
         auto transfer=read_mask_transfer(mask.getKey("/TR"),target.mask_transfer_bytes_left);
 
-        Obj dict=form.getDict(), type=dict.getKey("/Type"), form_type=dict.getKey("/FormType");
-        admit((type.isNull() || type.isNameAndEquals("/XObject")) &&
-              dict.getKey("/Subtype").isNameAndEquals("/Form") &&
-              (form_type.isNull() || (form_type.isInteger() && form_type.getIntValue()==1)) &&
-              dict.getKey("/OC").isNull() && dict.getKey("/Ref").isNull() &&
-              dict.getKey("/F").isNull() && dict.getKey("/FFilter").isNull() &&
-              dict.getKey("/FDecodeParms").isNull(),QUANTAPDF_ERROR_UNSUPPORTED);
+        Obj dict=form.getDict();
+        check_form(dict);
         Obj group=dict.getKey("/Group");
         admit(group.isDictionary() && group.getKey("/S").isNameAndEquals("/Transparency"),
               QUANTAPDF_ERROR_UNSUPPORTED);
@@ -1681,17 +1745,12 @@ private:
 
         Obj resources=dict.getKey("/Resources");
         admit(resources.isNull() || resources.isDictionary());
-        if(resources.isNull())resources=target.resources;
+        if(resources.isNull())resources=parent_resources;
         double backdrop_luminosity=0.0;
         if(luminosity) {
             const bool gray=space.isNameAndEquals("/DeviceGray");
             admit(gray || space.isNameAndEquals("/DeviceRGB"),QUANTAPDF_ERROR_UNSUPPORTED);
-            Obj color_spaces=resources.getKey("/ColorSpace");
-            if(!color_spaces.isNull()) {
-                admit(color_spaces.isDictionary());
-                admit(color_spaces.getKey("/DefaultGray").isNull() &&
-                      color_spaces.getKey("/DefaultRGB").isNull(),QUANTAPDF_ERROR_UNSUPPORTED);
-            }
+            check_device_defaults(resources);
             Obj backdrop=mask.getKey("/BC");
             if(!backdrop.isNull()) {
                 admit(backdrop.isArray() && backdrop.getArrayNItems()==(gray?1:3));
@@ -1700,29 +1759,12 @@ private:
                     unit_component(backdrop.getArrayItem(1)),unit_component(backdrop.getArrayItem(2))});
             }
         }
-        Obj transform=dict.getKey("/Matrix"), bbox=dict.getKey("/BBox");
-        matrix placement=identity;
-        if(!transform.isNull()) {
-            admit(transform.isArray() && transform.getArrayNItems()==6);
-            for(size_t i=0u;i<placement.size();++i)
-                placement[i]=finite_number(transform.getArrayItem(static_cast<int>(i)));
-        }
-        admit(bbox.isArray() && bbox.getArrayNItems()==4);
-        const double x0=finite_number(bbox.getArrayItem(0)),y0=finite_number(bbox.getArrayItem(1)),
-                     x1=finite_number(bbox.getArrayItem(2)),y1=finite_number(bbox.getArrayItem(3));
         admission child(resources,target.limits,target.page_w,target.page_h);
         child.viewport_left=target.viewport_left;
         child.viewport_bottom=target.viewport_bottom;
         child.exact_page_h=target.exact_page_h;
-        page_content_reader reader(child,content_bytes,concat(ctm,placement));
-        reader.begin_contour();
-        reader.append_point(QUANTAPDF_COMPOSER_PATH_MOVE_TO,x0,y0);
-        reader.append_point(QUANTAPDF_COMPOSER_PATH_LINE_TO,x1,y0);
-        reader.append_point(QUANTAPDF_COMPOSER_PATH_LINE_TO,x1,y1);
-        reader.append_point(QUANTAPDF_COMPOSER_PATH_LINE_TO,x0,y1);
-        reader.close_path();
-        reader.clip_active=child.define_clip(std::move(reader.pending_path),QUANTAPDF_COMPOSER_FILL_NONZERO,0u);
-        reader.clear_path();
+        page_content_reader reader(child,content_bytes,form_matrix(dict,ctm));
+        reader.clip_active=reader.form_clip(dict.getKey("/BBox"),0u);
         form.parseAsContents(&reader);
 
         admit(child.ordered_scene(),QUANTAPDF_ERROR_UNSUPPORTED);
@@ -1732,7 +1774,8 @@ private:
             if(luminosity || !transfer.nodes.empty())
                 return target.append_clip({{},0u,0u,{},is_knockout,luminosity,backdrop_luminosity,std::move(transfer)});
             reader.complete_clip_contour();
-            return target.append_clip({{std::move(reader.pending_path),QUANTAPDF_COMPOSER_FILL_NONZERO}});
+            const auto empty=target.append_clip({{std::move(reader.pending_path),QUANTAPDF_COMPOSER_FILL_NONZERO}});
+            return target.append_clip({{},0u,0u,{{empty,1.0,0.0}},is_knockout});
         }
         const auto base=static_cast<clip_identity>(target.clips.size());
         admit(child.clips.size()<std::numeric_limits<clip_identity>::max()-base,QUANTAPDF_ERROR_UNSUPPORTED);
@@ -1748,8 +1791,8 @@ private:
             const auto clip=target.append_clip({{std::move(fill.commands),fill.fill_rule},base+paint.clip});
             fills.push_back({clip,paint.opacity,fill.luminosity});
         }
-        if(!luminosity && transfer.nodes.empty() && fills.size()==1u && fills.front().opacity==1.0)
-            return fills.front().clip;
+        // Even binary soft masks modulate opacity. Treating them as hard
+        // clips would change the shape of a knockout group member.
         return target.append_clip({{},0u,0u,std::move(fills),is_knockout,
                                    luminosity,backdrop_luminosity,std::move(transfer)});
     }
@@ -1838,10 +1881,8 @@ private:
     }
     void begin_contour()
     {
-        // Fill closes each preceding subpath at its original start before
-        // beginning the next one. All contours remain in one paint so the
-        // winding/even-odd rule sees their combined edges.
-        if(!pending_path.empty() && !closed)close_path();
+        // Defer implicit closure until we know which paint consumes the path.
+        if(!target.ordered_scene() && !pending_path.empty() && !closed)close_path();
         ++contour_count;
         contour_start=pending_path.size();
         closed=false;
@@ -1860,6 +1901,38 @@ private:
         // a new subpath there, even when q/Q or cm changed the current CTM.
         closed=false;
         ++contour_count;
+    }
+    void finish_contours(bool stroke)
+    {
+        if(!stroke && !closed)close_path();
+        if(contour_count<2u)return;
+        // Winding uses an explicit close before each move. The stroke
+        // compiler needs a move only when a segment resumes after h.
+        // Rebuild once in linear time only when a boundary needs inserting.
+        const auto boundary=[stroke](const auto& a,const auto& b) {
+            const bool end=a.kind==QUANTAPDF_COMPOSER_PATH_CLOSE;
+            const bool move=b.kind==QUANTAPDF_COMPOSER_PATH_MOVE_TO;
+            return stroke ? end && !move : !end && move;
+        };
+        if(std::adjacent_find(pending_path.begin(),pending_path.end(),boundary)==pending_path.end())
+            return;
+        std::vector<quantapdf_composer_path_command> authored;
+        authored.swap(pending_path);
+        closed=true;
+        for(const auto& cmd:authored) {
+            if(cmd.kind==QUANTAPDF_COMPOSER_PATH_MOVE_TO) {
+                if(!stroke && !closed)close_path();
+                contour_start=pending_path.size();
+            } else if(stroke && closed) {
+                const auto start=pending_path[contour_start];
+                contour_start=pending_path.size();
+                QP_SOURCE_PATH_GROW(pending_path);
+                pending_path.push_back(start);
+            }
+            QP_SOURCE_PATH_GROW(pending_path);
+            pending_path.push_back(cmd);
+            closed=cmd.kind==QUANTAPDF_COMPOSER_PATH_CLOSE;
+        }
     }
     bool trivial_zero_area_clip() const
     {
@@ -1891,7 +1964,7 @@ private:
             contour_start=0u;
             closed=true;
         }
-        if(!closed)close_path();
+        finish_contours(false);
     }
     quantapdf_point stage_point(double x,double y) const
     {
@@ -1918,14 +1991,6 @@ private:
                   QUANTAPDF_ERROR_UNSUPPORTED);
             return {static_cast<float>(px),static_cast<float>(py)};
         }
-        const bool y_inverse=target.three_branch_candidate &&
-            current[0]==1.0 && current[1]==0.0 &&
-            current[2]==0.0 && current[3]==-1.0 &&
-            current[4]==0.0 && current[5]==600.0;
-        admit(in_mask_group || y_inverse ||
-              (current[0]>0.0 && current[3]>0.0 &&
-               current[1]==0.0 && current[2]==0.0),
-              QUANTAPDF_ERROR_UNSUPPORTED);
         const double absolute_x=
             current[0]*x+current[2]*y+(current[4]-target.viewport_left);
         const double absolute_y=
@@ -2012,19 +2077,18 @@ private:
     }
     admission& target;
     size_t& content_bytes;
+    // A mask group's reader has no top-level edit occurrences.
+    quantapdf_qpdf_paint_index *paint_index=nullptr;
     bool in_mask_group=false;
     clip_identity clip_active=0u,mask_active=0u;
     bool clip_pending=false;
     quantapdf_composer_fill_rule clip_rule=QUANTAPDF_COMPOSER_FILL_NONZERO;
     matrix current=identity;
-    uint32_t fill_argb=UINT32_C(0xff000000);
-    uint32_t stroke_argb=UINT32_C(0xff000000);
-    double stroke_width=1.0,stroke_miter=10.0,fill_alpha=1.0,fill_luminosity=0.0;
+    device_color fill;
+    quantapdf::detail::source_stroke_state pen;
+    double fill_alpha=1.0;
     quantapdf_composer_blend_mode blend=QUANTAPDF_COMPOSER_BLEND_NORMAL;
-    int stroke_cap=0,stroke_join=0;
-    bool stroke_default_dash=true,stroke_rgb_exact=true;
     bool text_knockout=true;
-    bool saw_saved_scope=false;
     std::vector<graphics_state> stack;
     std::vector<Obj> args;
     std::vector<quantapdf_composer_path_command> pending_path;
@@ -2177,8 +2241,15 @@ void original_turn_staging(admission& source,int rotation)
         source.exact_page_w:(double)source.page_w;
     const double h=source.exact_page_h>0.0?
         source.exact_page_h:(double)source.page_h;
-    for(auto& path:source.painted_paths)
+    for(auto& path:source.painted_paths) {
         original_turn_commands(path.commands,w,h,rotation);
+        if(path.stroke) {
+            auto& t=path.pen_transform;
+            if(rotation==90)t={-t.b,t.a,-t.d,t.c,0,0};
+            else if(rotation==180)t={-t.a,-t.b,-t.c,-t.d,0,0};
+            else t={t.b,-t.a,t.d,-t.c,0,0};
+        }
+    }
     for(auto& clip:source.clips)original_turn_commands(clip.path.commands,w,h,rotation);
     for(auto& paint:source.text_outline_paints)for(auto& glyph:paint.glyphs)
         original_turn_commands(glyph.commands,w,h,rotation);
@@ -2215,13 +2286,7 @@ Obj bounded_page_resources(Obj page, size_t max_parent_steps,
              * dictionary redefines how a Device* Image is interpreted.
              * The first direct RAW source profile has no such color
              * conversion; refuse instead of silently painting wrong RGB. */
-            Obj color_spaces=resources.getKey("/ColorSpace");
-            if (!color_spaces.isNull()) {
-                admit(color_spaces.isDictionary(),QUANTAPDF_ERROR_FORMAT);
-                admit(color_spaces.getKey("/DefaultRGB").isNull() &&
-                      color_spaces.getKey("/DefaultGray").isNull(),
-                      QUANTAPDF_ERROR_UNSUPPORTED);
-            }
+            check_device_defaults(resources);
             return resources;
         }
         current=current.getKey("/Parent");
@@ -2303,6 +2368,51 @@ void copy_outline_paint(quantapdf_composer_operation& op,
 
 /* Publish Text/Path/Image paints once in original source order. Parsed staging
  * owns its resources until the complete independently owned IR is ready. */
+// Rebase the frozen page coordinates into the paint-time pen basis. Translation
+// is arbitrary for stroke distances. Using the first vertex as origin keeps
+// small details precise when the page origin is far from the path.
+void materialize_pen(quantapdf_composer_path_operation& path,const staged_path& staged,
+                     bool scene)
+{
+    const auto& pen=staged.pen;
+    auto& options=path.options;
+    options.stroke_argb=pen.color.argb();
+    options.stroke_width=static_cast<float>(pen.width);
+    admit(pen.width==0.0 || options.stroke_width>0.0f,QUANTAPDF_ERROR_UNSUPPORTED);
+    options.line_cap=static_cast<quantapdf_composer_line_cap>(pen.cap);
+    options.line_join=static_cast<quantapdf_composer_line_join>(pen.join);
+    options.miter_limit=static_cast<float>(pen.miter);
+    if(!scene)return;
+    if(!pen.dash.empty()) {
+        path.dash_count=pen.dash.size();
+        const size_t bytes=path.dash_count*sizeof(*path.dash_lengths);
+        path.dash_lengths=static_cast<float *>(QP_SOURCE_C_MALLOC(bytes));
+        admit(path.dash_lengths!=nullptr,QUANTAPDF_ERROR_NOMEM);
+        std::memcpy(path.dash_lengths,pen.dash.data(),bytes);
+        path.dash_phase=pen.phase;
+    }
+    auto t=staged.pen_transform;
+    const double det=t.a*t.d-t.b*t.c;
+    admit(std::isfinite(det) && det!=0.0,QUANTAPDF_ERROR_UNSUPPORTED);
+    // A solid hairline already has its centerline in page coordinates.
+    // Keep the pen basis for dashed hairlines until C11 has measured them.
+    if(pen.width==0.0 && pen.dash.empty())return;
+    t.e=path.commands[0].point1.x;t.f=path.commands[0].point1.y;
+    options.transform=t;
+    const auto unmap=[&](quantapdf_point& point) {
+        const double x=point.x-t.e,y=point.y-t.f;
+        point={(t.d*x-t.c*y)/det,(t.a*y-t.b*x)/det};
+        admit(std::isfinite(point.x) && std::isfinite(point.y),QUANTAPDF_ERROR_UNSUPPORTED);
+    };
+    for(size_t i=0u;i<path.command_count;++i) {
+        auto& cmd=path.commands[i];
+        if(cmd.kind!=QUANTAPDF_COMPOSER_PATH_CLOSE)unmap(cmd.point1);
+        if(cmd.kind==QUANTAPDF_COMPOSER_PATH_CUBIC_TO) {
+            unmap(cmd.point2);unmap(cmd.point3);
+        }
+    }
+}
+
 quantapdf_ir materialize_ordered_paints(const admission& source)
 {
     admit(source.draws.size()<=std::numeric_limits<quantapdf_composer_image_id>::max(),
@@ -2366,11 +2476,7 @@ quantapdf_ir materialize_ordered_paints(const admission& source)
             std::memcpy(path.commands,staged.commands.data(),path.command_count*sizeof(*path.commands));
             path.options.fill=staged.stroke?0:1;path.options.stroke=staged.stroke?1:0;
             path.options.fill_argb=staged.fill_argb;path.options.fill_rule=staged.fill_rule;
-            if(staged.stroke) {
-                path.options.stroke_argb=staged.stroke_argb;path.options.stroke_width=staged.stroke_width;
-                path.options.line_cap=QUANTAPDF_COMPOSER_LINE_CAP_BUTT;
-                path.options.line_join=QUANTAPDF_COMPOSER_LINE_JOIN_MITER;path.options.miter_limit=10.0f;
-            }
+            if(staged.stroke)materialize_pen(path,staged,source.ordered_scene());
         }
 
         return ir;
@@ -2380,7 +2486,7 @@ quantapdf_ir materialize_ordered_paints(const admission& source)
 // One owned resource projection for every ordinary Text/Path/Image graph.
 void copy_source_clip(quantapdf_composer_clip_state& clip,const staged_image_clip& staged)
 {
-    clip.kind=QUANTAPDF_COMPOSER_CLIP_PATH_INTERNAL;
+    clip.kind=staged.text?QUANTAPDF_COMPOSER_CLIP_TEXT_INTERNAL:QUANTAPDF_COMPOSER_CLIP_PATH_INTERNAL;
     clip.fill_rule=staged.rule;
     clip.command_count=staged.commands.size();
     clip.commands=static_cast<quantapdf_composer_path_command *>(
@@ -2508,6 +2614,7 @@ quantapdf_ir materialize_ordered_scene(const admission& source)
         }
         for(size_t i=0u;i<source.order.size();++i) {
             auto& op=ir.operations[i];const auto& paint=source.scoped_paints[i];
+            op.knockout_count=paint.knockout_count;
             const auto state=paint.is_default()?0u:states.at({paint.clip,paint.opacity,paint.blend});
             op.graphics_state_id=state;
             if(op.kind==QUANTAPDF_COMPOSER_OPERATION_PATH)op.value.path.options.graphics_state_id=state;
@@ -2518,16 +2625,6 @@ quantapdf_ir materialize_ordered_scene(const admission& source)
 }
 
 // The remaining bounded Stroke samplers consume their one qualified leaf.
-clip_identity materialize_stroke_clip(quantapdf_ir& ir,const admission& source)
-{
-    ir.resources.clips=static_cast<quantapdf_composer_clip_state *>(
-        QP_SOURCE_C_CALLOC(1u,sizeof(*ir.resources.clips)));
-    admit(ir.resources.clips!=nullptr,QUANTAPDF_ERROR_NOMEM);
-    ir.resources.clip_count=ir.resources.clip_capacity=1u;
-    copy_source_clip(ir.resources.clips[0],source.first_clip());
-    return 1u;
-}
-
 quantapdf_ir materialize_texample_m3(const admission& s)
 {
     admit(s.texample_original_profile && s.clip_completed && s.first_clip().rule==
@@ -2577,8 +2674,8 @@ quantapdf_ir materialize_texample_m3(const admission& s)
               (i==0u ?
                (!p.stroke && p.fill_argb==UINT32_C(0xffff8000) &&
                 p.fill_rule==QUANTAPDF_COMPOSER_FILL_EVEN_ODD) :
-               (p.stroke && p.stroke_argb==UINT32_C(0xff000000) &&
-                p.stroke_width==0.3985f)),
+               (p.stroke && p.pen.color.argb()==UINT32_C(0xff000000) &&
+                p.pen.width==0.3985)),
               QUANTAPDF_ERROR_UNSUPPORTED);
     }
     quantapdf_ir ir=materialize_ordered_paints(s);
@@ -2656,7 +2753,7 @@ quantapdf_ir materialize_three_branch_source(const admission& source)
         admit(source.order[i]==1 &&
               source.scoped_paints[i].clip==i+2u &&
               (i==0u ?
-               (s.stroke && s.stroke_argb==UINT32_C(0xffff0000) &&
+               (s.stroke && s.pen.color.argb()==UINT32_C(0xffff0000) &&
                 s.commands.size()==2u) :
                (!s.stroke && s.fill_argb==UINT32_C(0xff0000ff) &&
                 s.commands.size()==5u)),
@@ -2722,56 +2819,6 @@ quantapdf_ir materialize_three_branch_source(const admission& source)
             op.graphics_state_id=
                 static_cast<quantapdf_composer_graphics_state_id>(i+1u);
             op.value.path.options.graphics_state_id=op.graphics_state_id;
-        }
-        return ir;
-    } catch(...) {
-        quantapdf_ir_dispose(&ir);
-        throw;
-    }
-}
-
-quantapdf_ir materialize_clipped_path_only(const admission& source)
-{
-    const size_t n=source.order.size();
-    admit(source.clip_completed && n>=1u && n<=hard_operations &&
-          n<=source.limits.max_operations &&
-          source.draws.empty() && source.painted_paths.size()==n &&
-          source.scoped_paints.size()==n &&
-          source.scoped_paints[0].clip==1u &&
-          source.first_clip().commands.size()>=4u &&
-          (source.first_clip().commands.size()<=9u ||
-           (source.first_clip().rule==QUANTAPDF_COMPOSER_FILL_EVEN_ODD &&
-            nested_rectangles(source.first_clip().commands))),
-          QUANTAPDF_ERROR_UNSUPPORTED);
-    bool saw_unclipped=false;
-    for(size_t i=0u;i<n;++i) {
-        const clip_identity active=source.scoped_paints[i].clip;
-        admit(source.order[i]==1 && active<=1u,
-              QUANTAPDF_ERROR_UNSUPPORTED);
-        if(active==0u)saw_unclipped=true;
-        else admit(!saw_unclipped,QUANTAPDF_ERROR_UNSUPPORTED);
-    }
-    admit(!saw_unclipped || source.saw_q_restore,
-          QUANTAPDF_ERROR_UNSUPPORTED);
-
-    quantapdf_ir ir=materialize_ordered_paints(source);
-    try {
-        ir.resources.graphics_states=
-            static_cast<quantapdf_composer_graphics_state *>(
-                QP_SOURCE_C_CALLOC(1u,sizeof(*ir.resources.graphics_states)));
-        admit(ir.resources.graphics_states!=nullptr,QUANTAPDF_ERROR_NOMEM);
-        ir.resources.graphics_state_count=1u;
-        ir.resources.graphics_state_capacity=1u;
-        auto& state=ir.resources.graphics_states[0];
-        state.fill_alpha=1.0f;
-        state.stroke_alpha=1.0f;
-        state.blend_mode=QUANTAPDF_COMPOSER_BLEND_NORMAL;
-        state.clip_id=materialize_stroke_clip(ir,source);
-        for(size_t i=0u;i<n;++i) {
-            const quantapdf_composer_graphics_state_id id=
-                source.scoped_paints[i].clip ? 1u : 0u;
-            ir.operations[i].graphics_state_id=id;
-            ir.operations[i].value.path.options.graphics_state_id=id;
         }
         return ir;
     } catch(...) {
@@ -2851,7 +2898,6 @@ Obj selected_page_object(QPDF& pdf,size_t selected_index,
     const Obj root=pdf.getRoot().getKey("/Pages");
     page_walk_pages(root,Obj::newNull(),1u,max_parent_steps,
                           seen,visited,leaves,selected_index,selected);
-    admit(!selected.isNull(),QUANTAPDF_ERROR_UNSUPPORTED);
     return selected;
 }
 
@@ -2941,16 +2987,6 @@ unsigned checked_page_userunit(Obj page,double geometry_unit)
  * remain exactly the same, with one nearest-neighbor C11 producer. */
 void scale_source_userunit(admission& source,unsigned quarters)
 {
-    /* A nondefault /UserUnit scales true PDF Stroke width, while the
-     * single C11 clipped-triangle sampler models exactly one device
-     * pixel. Refuse before publishing IR rather than painting an
-     * incorrectly thin or thick Stroke. All prior Fill/Image profiles
-     * retain their existing fractional /UserUnit support. */
-    if(quarters!=4u)
-        admit(std::none_of(source.painted_paths.begin(),
-                          source.painted_paths.end(),
-                          [](const staged_path& p){return p.stroke;}),
-              QUANTAPDF_ERROR_UNSUPPORTED);
     if(quarters==4u)return;
     admit(quarters>=1u && quarters<=16u,
           QUANTAPDF_ERROR_UNSUPPORTED);
@@ -2992,8 +3028,11 @@ void scale_source_userunit(admission& source,unsigned quarters)
                       QUANTAPDF_ERROR_UNSUPPORTED);
         }
     };
-    for(auto& p:source.painted_paths)
+    for(auto& p:source.painted_paths) {
         commands(p.commands);
+        auto& t=p.pen_transform;
+        t.a*=unit;t.b*=unit;t.c*=unit;t.d*=unit;
+    }
     for(auto& clip:source.clips)commands(clip.path.commands);
     for(auto& paint:source.text_outline_paints)for(auto& glyph:paint.glyphs)
         commands(glyph.commands);
@@ -3055,12 +3094,13 @@ size_t source_exact_tick_ceil(
 static quantapdf_status source_page_to_ir_impl(
     QPDF& pdf,
     const quantapdf_qpdf_page_limits *limits,
-    quantapdf_ir *out_ir,size_t selected_page_index)
+    quantapdf_ir *out_ir,size_t selected_page_index,int nested,quantapdf_qpdf_paint_index **out_index)
 {
     std::memset(out_ir,0,sizeof(*out_ir));
     try {
         Obj selected=selected_page_object(
             pdf,selected_page_index,limits->max_parent_steps);
+        admit(!selected.isNull(),out_index?QUANTAPDF_ERROR_ARGUMENT:QUANTAPDF_ERROR_UNSUPPORTED);
         quantapdf_qpdf_page_geometry geo={};
         const auto status=quantapdf_qpdf_load_page_geometry(
             pdf,static_cast<int>(selected_page_index),&geo);
@@ -3184,9 +3224,17 @@ static quantapdf_status source_page_to_ir_impl(
         source.crop_viewport=(!full_media || fractional_geometry);
         QPDFPageObjectHelper page(geo.page);
         page_content_resources(page,*limits);
-        page_content_reader reader(source);
+        auto index=out_index?quantapdf_qpdf_make_paint_index(resources):nullptr;
+        if(index)index->nested=nested!=0;
+        page_content_reader reader(source,index.get());
         QP_SOURCE_STAGE_ARM(10u);
         page.parseContents(&reader);
+        if(index) {
+            index->finish();
+            admit(!source.texample_original_profile && !source.three_branch_candidate,
+                  QUANTAPDF_ERROR_UNSUPPORTED);
+            admit(index->owners.size()==source.order.size(),QUANTAPDF_ERROR_BACKEND);
+        }
         admit(!pdf.anyWarnings(),QUANTAPDF_ERROR_FORMAT);
         if(source.three_branch_candidate)
             admit(geo.rotation==0 && user_quarters==4u && !source.crop_viewport,
@@ -3195,14 +3243,16 @@ static quantapdf_status source_page_to_ir_impl(
         scale_source_userunit(source,user_quarters);
         if(source.texample_original_profile) {
             *out_ir=materialize_texample_m3(source);
+            out_ir->source_canvas.exact_cubics=1;
             return QUANTAPDF_OK;
         }
         if(source.three_branch_candidate) {
             *out_ir=materialize_three_branch_source(source);
+            out_ir->source_canvas.three_branch=1;
             return QUANTAPDF_OK;
         }
-        *out_ir=source.ordered_scene()?materialize_ordered_scene(source):
-            materialize_clipped_path_only(source);
+        *out_ir=materialize_ordered_scene(source);
+        if(out_index)*out_index=index.release();
         return QUANTAPDF_OK;
     } catch(rejected const& e) {return e.status;}
       catch(quantapdf::detail::image_stream_error const& e) {return e.status;}
@@ -3217,5 +3267,19 @@ extern "C" quantapdf_status quantapdf_qpdf_page_to_ir(
     quantapdf_qpdf_document *document,size_t page_index,
     const quantapdf_qpdf_page_limits *limits,quantapdf_ir *out_ir)
 {
-    return source_page_to_ir_impl(*document->pdf,limits,out_ir,page_index);
+    return source_page_to_ir_impl(*document->pdf,limits,out_ir,page_index,0,nullptr);
+}
+
+extern "C" quantapdf_status quantapdf_qpdf_edit_page_to_ir(
+    quantapdf_qpdf_edit *edit,int page_index,const quantapdf_qpdf_page_limits *limits,
+    quantapdf_ir *out_ir,int nested,quantapdf_qpdf_paint_index **out_index)
+{
+    *out_index=nullptr;
+    QPDF *pdf;
+    auto status=quantapdf_qpdf_borrow_edit(edit,&pdf);
+    if(status!=QUANTAPDF_OK)return status;
+    auto budget=*limits;
+    budget.max_content_bytes=std::min(budget.max_content_bytes,quantapdf_edit_max_bytes);
+    budget.max_content_streams=std::min(budget.max_content_streams,size_t(quantapdf_edit_max_streams));
+    return source_page_to_ir_impl(*pdf,&budget,out_ir,page_index,nested,out_index);
 }

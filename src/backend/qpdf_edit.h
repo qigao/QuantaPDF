@@ -11,6 +11,10 @@ extern "C" {
 
 typedef struct quantapdf_qpdf_document quantapdf_qpdf_document;
 typedef struct quantapdf_qpdf_edit quantapdf_qpdf_edit;
+struct quantapdf_backend_content_request;
+quantapdf_status quantapdf_qpdf_edit_content(
+    quantapdf_qpdf_edit *edit, int page_index,
+    const struct quantapdf_backend_content_request *request);
 typedef struct quantapdf_pdf_form_model quantapdf_pdf_form_model;
 
 quantapdf_status quantapdf_qpdf_edit_begin(

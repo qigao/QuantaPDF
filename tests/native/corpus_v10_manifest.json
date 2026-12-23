@@ -110,11 +110,11 @@
       "feature_tags": [
         "path",
         "text",
-        "late-rejection"
+        "empty-stroke"
       ],
       "page_index": 0,
-      "expected_status": "UNSUPPORTED",
-      "expected_center_rgb": null,
+      "expected_status": "OK",
+      "expected_center_rgb": "ff0000",
       "width_points": 16,
       "height_points": 12,
       "reference_oracle": "none"
@@ -143,11 +143,12 @@
       "source_provenance": "QuantaPDF-test-authored-original-bytes-v1",
       "feature_tags": [
         "form-xobject",
-        "atomic"
+        "empty",
+        "white"
       ],
       "page_index": 0,
-      "expected_status": "UNSUPPORTED",
-      "expected_center_rgb": null,
+      "expected_status": "OK",
+      "expected_center_rgb": "ffffff",
       "width_points": 16,
       "height_points": 12,
       "reference_oracle": "none"
@@ -176,11 +177,11 @@
       "feature_tags": [
         "image",
         "late-text",
-        "atomic"
+        "empty-stroke"
       ],
       "page_index": 0,
-      "expected_status": "UNSUPPORTED",
-      "expected_center_rgb": null,
+      "expected_status": "OK",
+      "expected_center_rgb": "00ff00",
       "width_points": 16,
       "height_points": 12,
       "reference_oracle": "none"

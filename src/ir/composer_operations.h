@@ -91,6 +91,9 @@ typedef struct quantapdf_composer_operation {
         quantapdf_composer_form_operation form;
         quantapdf_text_outline_operation text_outlines;
     } value;
+    /* First operation of a non-isolated knockout group, including itself.
+     * The remaining contiguous members carry zero. Source scenes only. */
+    size_t knockout_count;
 } quantapdf_composer_operation;
 
 #endif

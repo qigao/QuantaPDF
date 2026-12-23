@@ -5,6 +5,7 @@
 #include "render/native_device_ir_v1.h"
 #include "render/native_device_plan.h"
 #include "render/ir_raster_v1.h"
+#include "render/ir_stroke_polyline_v1.h"
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
@@ -23,6 +24,7 @@ typedef struct quantapdf_native_prepared_page_v1 {
     const quantapdf_ir *source;
     quantapdf_native_prepared_route_v1 route;
     float dpi;
+    int alpha;
     quantapdf_ir_raster_scoped_mixed_v5_limits limits;
     quantapdf_ir_raster_v1_limits cubic_limits;
     quantapdf_native_device_plan physical;
@@ -54,8 +56,7 @@ static inline quantapdf_status quantapdf_native_source_device_validate_v1(
        (device->thumbnail!=0 && device->thumbnail!=1))
         return QUANTAPDF_ERROR_ARGUMENT;
     if(device->page_index>(size_t)INT_MAX ||
-       device->rotation_degrees!=0.0f || device->clip_enabled ||
-       device->alpha || device->thumbnail)
+       device->rotation_degrees!=0.0f || device->thumbnail)
         return QUANTAPDF_ERROR_UNSUPPORTED;
     return QUANTAPDF_OK;
 }
@@ -153,7 +154,7 @@ static inline int qp_prepared_resource_closure(
     }
     for(size_t i=0u;i<r->clip_count;++i) {
         const quantapdf_composer_clip_state *c=&r->clips[i];
-        if(c->kind==QUANTAPDF_COMPOSER_CLIP_PATH_INTERNAL) {
+        if(quantapdf_clip_is_leaf(c)) {
             if(c->members!=NULL || c->member_count!=0u ||
                !qp_prepared_commands(c->commands,c->command_count,u))
                 return 0;
@@ -199,7 +200,8 @@ static inline int qp_prepared_resource_closure(
             const quantapdf_composer_path_operation *p=&op->value.path;
             if(p->options.graphics_state_id!=op->graphics_state_id ||
                p->options.fill_paint_id!=0u || p->options.stroke_paint_id!=0u ||
-               p->dash_lengths!=NULL || p->dash_count!=0u || p->dash_phase!=0.0f ||
+               ((p->dash_count==0u)!=(p->dash_lengths==NULL)) ||
+               !qp_prepared_bytes(&u->retained_bytes,p->dash_count,sizeof(*p->dash_lengths)) ||
                !qp_prepared_commands(p->commands,p->command_count,u))
                 return 0;
             ++u->expanded_paints;
@@ -256,14 +258,14 @@ static inline quantapdf_status quantapdf_native_prepare_page_v1(
     if(status!=QUANTAPDF_OK)return status;
     if(!qp_prepared_resource_closure(source,limits,&p.usage,&text))
         return QUANTAPDF_ERROR_UNSUPPORTED;
-    p.source=source;p.dpi=device->dpi;p.limits=*limits;
-    int stroke=0;
-    for(size_t i=0u;i<source->operation_count;++i)
+    p.source=source;p.dpi=device->dpi;p.alpha=device->alpha;p.limits=*limits;
+    int stroke=0,knockout=0;
+    for(size_t i=0u;i<source->operation_count;++i) {
+        knockout|=source->operations[i].knockout_count!=0u;
         if(source->operations[i].kind==QUANTAPDF_COMPOSER_OPERATION_PATH)
             stroke|=source->operations[i].value.path.options.stroke;
-    const int exact_cubics=stroke && !text && source->pages[0].width_points==237.133f &&
-        source->pages[0].height_points==180.44f && source->operation_count==3u;
-    if((text || !stroke) && !exact_cubics) {
+    }
+    if(!source->source_canvas.exact_cubics && !source->source_canvas.three_branch) {
         char box[64];
         int printed;
         const quantapdf_composer_page_state *page=&source->pages[0];
@@ -277,10 +279,18 @@ static inline quantapdf_status quantapdf_native_prepare_page_v1(
             if(printed<0 || (size_t)printed>=sizeof(box))return QUANTAPDF_ERROR_UNSUPPORTED;
             canvas=box;
         }
-        status=quantapdf_native_device_plan_create_physical(canvas,canvas,"1",0,
-            p.dpi,limits->max_pixels,&p.physical);
+        status=quantapdf_native_device_plan_create_scene(canvas,p.dpi,
+            device->clip_enabled?&device->clip:NULL,limits->max_pixels,&p.physical);
         if(status!=QUANTAPDF_OK)return status;
-    } else if(exact_cubics) {
+        /* The exact device plan bounds this product. A private caller's
+         * smaller budget remains authoritative, including fault tests. */
+        const size_t pixels=p.physical.width*p.physical.height;
+        size_t work=pixels*QUANTAPDF_NATIVE_SCENE_WORK_PER_PIXEL;
+        if(work<QUANTAPDF_NATIVE_SCENE_WORK_FLOOR)work=QUANTAPDF_NATIVE_SCENE_WORK_FLOOR;
+        if(p.limits.max_sample_tests>work)p.limits.max_sample_tests=work;
+    } else if(device->clip_enabled) {
+        return QUANTAPDF_ERROR_UNSUPPORTED;
+    } else if(source->source_canvas.exact_cubics) {
         const size_t pixels=p.dpi==72u?50000u:1000000u;
         const size_t edges=p.dpi==72u?1024u:512u;
         p.route=QP_NATIVE_PREPARED_EXACT_CUBICS;
@@ -294,18 +304,12 @@ static inline quantapdf_status quantapdf_native_prepare_page_v1(
             "0 0 237.133 180.44","0 0 237.133 180.44","1",0,p.dpi,
             p.cubic_limits.max_pixels,&p.physical);
         if(status!=QUANTAPDF_OK)return status;
-    } else if(source->resources.graphics_state_count==3u &&
-              source->resources.clip_count==7u && source->operation_count==3u &&
-              source->resources.image_count==0u)p.route=QP_NATIVE_PREPARED_THREE_GS;
-    else if(source->resources.graphics_state_count==2u &&
-            source->resources.clip_count==2u)p.route=QP_NATIVE_PREPARED_SIBLINGS;
-    else if(source->resources.graphics_state_count!=0u && source->operation_count!=0u &&
-            source->operations[0].graphics_state_id==0u)p.route=QP_NATIVE_PREPARED_PREFIX;
-    else if(source->resources.graphics_state_count==2u)p.route=QP_NATIVE_PREPARED_CLIP_STATES;
-    else if(source->resources.image_count==0u &&
-            source->resources.graphics_state_count==1u)p.route=QP_NATIVE_PREPARED_CLIPPED_PATHS;
-    else if(source->resources.clip_count==3u)p.route=QP_NATIVE_PREPARED_TWO_CLIP;
-    else p.route=QP_NATIVE_PREPARED_DEVICE;
+    } else {
+        p.route=QP_NATIVE_PREPARED_THREE_GS;
+        /* The specialized scoped compiler has its own smaller envelope. */
+        if(p.limits.max_pixels>1000000u)p.limits.max_pixels=1000000u;
+        if(p.limits.max_sample_tests>8000000u)p.limits.max_sample_tests=8000000u;
+    }
     {
         size_t geometry=0u,projection=0u,bytes=p.usage.retained_bytes;
         const size_t draws=p.usage.expanded_paints==0u?1u:p.usage.expanded_paints;
@@ -314,13 +318,21 @@ static inline quantapdf_status quantapdf_native_prepare_page_v1(
            !qp_prepared_charge(&bytes,geometry,SIZE_MAX))
             return QUANTAPDF_ERROR_UNSUPPORTED;
         if(p.route==QP_NATIVE_PREPARED_SCENE) {
-            /* One result surface and scratch only for original glyph masks. */
-            const size_t pixel_bytes=4u+(p.usage.glyphs!=0u?sizeof(uint16_t):0u);
+            /* Compound text clips share the glyph scratch plane and add one
+             * running intersection, independent of the number of clip leaves. */
+            if(stroke && !qp_prepared_charge(&bytes,quantapdf_ir_stroke_scratch_bytes_v1(),SIZE_MAX))
+                return QUANTAPDF_ERROR_UNSUPPORTED;
+            int text_clip=0;
+            for(size_t i=0u;i<source->resources.clip_count;++i)
+                text_clip|=source->resources.clips[i].kind==QUANTAPDF_COMPOSER_CLIP_TEXT_INTERNAL;
+            const size_t planes=text_clip?2u:(p.usage.glyphs!=0u?1u:0u);
+            const size_t pixel_bytes=4u+planes*sizeof(uint16_t)+
+                (knockout?quantapdf_native_knockout_pixel_bytes_v1():0u);
             size_t clips=0u;
             if(!quantapdf_native_scene_clip_storage_bound_v1(&source->resources,p.usage.clip_leaves,&clips) ||
                !qp_prepared_charge(&bytes,clips,SIZE_MAX) ||
                !qp_prepared_bytes(&bytes,p.usage.expanded_paints,sizeof(quantapdf_composer_operation)) ||
-               !qp_prepared_bytes(&bytes,limits->max_pixels,pixel_bytes))
+               !qp_prepared_bytes(&bytes,p.physical.width*p.physical.height,pixel_bytes))
                 return QUANTAPDF_ERROR_UNSUPPORTED;
         } else {
             /* Remaining clipped layer compilers retain their existing envelope. */
@@ -328,7 +340,7 @@ static inline quantapdf_status quantapdf_native_prepare_page_v1(
                !qp_prepared_charge(&bytes,projection,SIZE_MAX) ||
                (text && !qp_prepared_bytes(&bytes,p.usage.expanded_paints,sizeof(quantapdf_composer_operation))) ||
                !qp_prepared_bytes(&bytes,source->operation_count,sizeof(quantapdf_native_scoped_layer_v5)) ||
-               !qp_prepared_bytes(&bytes,limits->max_pixels,24u))
+               !qp_prepared_bytes(&bytes,p.limits.max_pixels,24u))
                 return QUANTAPDF_ERROR_UNSUPPORTED;
         }
         p.resource_limits.max_source_pixels=limits->max_source_pixels;
@@ -395,6 +407,12 @@ static inline quantapdf_status quantapdf_native_compiled_page_compile_v1(
         status=quantapdf_native_device_ir_prepare_v1(metadata->source,metadata->dpi,
             &metadata->limits,metadata->route,&out->ledger,&out->scoped);
     if(status!=QUANTAPDF_OK) {quantapdf_native_compiled_page_dispose_v1(out);return status;}
+    /* Only the outer canvas belongs to the device. Leave source page state
+     * and the backgrounds of intermediate masks and layers untouched. */
+    if(metadata->alpha) {
+        if(out->exact.data!=NULL)out->exact.suppress_background=1;
+        else out->scoped.page.suppress_background=1;
+    }
     out->ready=1;return QUANTAPDF_OK;
 }
 

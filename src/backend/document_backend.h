@@ -44,9 +44,38 @@ typedef struct quantapdf_backend_security_test_stats {
     size_t context_exits;
 } quantapdf_backend_security_test_stats;
 
+enum quantapdf_content_action {
+    QUANTAPDF_CONTENT_LIST, QUANTAPDF_CONTENT_MOVE,
+    QUANTAPDF_CONTENT_DELETE, QUANTAPDF_CONTENT_REPLACE, QUANTAPDF_CONTENT_DESCEND,
+    QUANTAPDF_CONTENT_REFLOW
+};
+struct quantapdf_ir;
+struct quantapdf_composer_font_state;
+typedef struct quantapdf_backend_paragraph {
+    const quantapdf_pdf_text_frame *frames;
+    size_t frame_count;
+    const char *text;
+    const struct quantapdf_composer_font_state *font;
+    const quantapdf_composer_embedded_text_options *options;
+} quantapdf_backend_paragraph;
+typedef struct quantapdf_backend_content_request {
+    enum quantapdf_content_action action;
+    size_t index;
+    const size_t *parents;
+    size_t parent_count;
+    quantapdf_point point;
+    const struct quantapdf_ir *replacement;
+    const quantapdf_backend_paragraph *paragraph;
+    quantapdf_page_object_kind *kinds;
+    size_t capacity;
+    size_t *count;
+} quantapdf_backend_content_request;
+
 /* An edit owns its independent state and retains this immutable table.
  * Neither state nor table may borrow the source document after begin succeeds. */
 typedef struct quantapdf_backend_edit_ops {
+    quantapdf_status (*content)(
+        void *edit, int page_index, const quantapdf_backend_content_request *request);
     quantapdf_status (*snapshot)(
         void *edit,
         int *test_fault,

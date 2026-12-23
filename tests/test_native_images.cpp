@@ -206,7 +206,7 @@ void rejections()
 {
     for (std::string const content : {"/I Do unknown", "Q", "q /I Do", "BI /W 1 /H 1 ID x EI"}) {
         fixture f; f.objects.replaceKey("/I",f.rgb()); f.content(content);
-        f.extract(content == "Q" || content == "q /I Do" ? QUANTAPDF_ERROR_FORMAT : QUANTAPDF_ERROR_UNSUPPORTED);
+        f.extract(content == "/I Do unknown" ? QUANTAPDF_ERROR_UNSUPPORTED : QUANTAPDF_ERROR_FORMAT);
     }
     {
         fixture f; Obj image = f.rgb(); image.getDict().replaceKey("/Width",Obj::newInteger(INT_MAX));

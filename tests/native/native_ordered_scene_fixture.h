@@ -150,7 +150,7 @@ inline original create(size_t count,size_t letters,unsigned permutation,bool enc
     parts[2]+="Q ";
     if(invalid==1)parts[2]+="Q ";
     if(invalid==2)parts[2]+="/Missing Do ";
-    if(invalid==3)parts[2]+="1 1 2 2 re S ";
+    if(invalid==3)parts[2]+="1 1 2 2 re 1 S ";
     if(invalid==5)parts[2]+="2 /Bad m ";
     if(invalid==6)parts[2]+="2 2 l ";
     if(invalid==7)parts[2]+="2 2 m BT ET ";

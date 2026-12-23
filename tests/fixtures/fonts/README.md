@@ -1,5 +1,12 @@
 # Font fixtures
 
+`QuantaGrid.ttf` is an original test font with seven glyphs including
+`.notdef`, space, H and 中、国、一、丁. The 16-unit grid gives the native CMap
+tests exact pixel boundaries. The PDF fixture strips the font's Unicode
+table and uses a separate CID-to-glyph map. To regenerate the font from the
+repository root, run `python tools/qualification/native_cjk_font.py` with
+fontTools 4.51.0. The native test suite reads the checked-in file directly.
+
 `Roboto-Regular.ttf` is copied byte-for-byte from
 `googlefonts/roboto-2/src/hinted/Roboto-Regular.ttf`.
 

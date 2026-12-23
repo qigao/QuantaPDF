@@ -19,25 +19,37 @@ function(quantapdf_native_test target source)
     LABELS "conformance;native;no-pdfium")
 endfunction()
 
+set(quantapdf_scene_sources
+  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  "${PROJECT_SOURCE_DIR}/src/render/ir_stroke_polyline_v1.c")
+
 quantapdf_native_test(quantapdf_native_device_plan
   test_native_device_plan.c
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 quantapdf_native_test(quantapdf_native_clip_dag
   test_ir_clip_dag_v3.c
+  "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c"
   "${PROJECT_SOURCE_DIR}/src/render/ir_clip_dag_v3.c"
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c")
 quantapdf_native_test(quantapdf_native_scoped_mixed
   test_ir_raster_scoped_mixed_v5.c
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 quantapdf_native_test(quantapdf_native_device_ir
   test_native_device_ir_v1.c
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
+  "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
+  "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
+quantapdf_native_test(quantapdf_native_stroke_polyline
+  test_ir_stroke_polyline_v1.c
+  "${PROJECT_SOURCE_DIR}/src/render/ir_scoped_operations_v1.c"
+  "${PROJECT_SOURCE_DIR}/src/render/ir_clip_dag_v3.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 quantapdf_native_test(quantapdf_native_rgb
@@ -51,7 +63,9 @@ quantapdf_native_test(quantapdf_native_raw_images
 # Public C11 render_page must use native pixels from a real, qpdf-authored
 # PDF; the test owns its exact RGB goldens and checks unsupported input.
 # It NEVER imports PDFium and never compares two rendering engines.
-add_executable(quantapdf_native_public_render test_public_native_render.cpp)
+add_executable(quantapdf_native_public_render
+  test_public_native_render.cpp test_native_form_xobjects.cpp test_native_affine_text.cpp
+  test_native_inline_images.cpp test_native_font_mapping.cpp test_native_content_edit.cpp)
 target_compile_features(quantapdf_native_public_render PRIVATE cxx_std_20)
 target_include_directories(quantapdf_native_public_render PRIVATE "${PROJECT_SOURCE_DIR}/src")
 target_compile_definitions(quantapdf_native_public_render PRIVATE QUANTAPDF_TESTING=1)
@@ -67,6 +81,10 @@ add_test(NAME quantapdf.native_composer_state
   COMMAND quantapdf_native_public_render --composer-state)
 set_tests_properties(quantapdf.native_composer_state PROPERTIES
   TIMEOUT 45 LABELS "conformance;native;public-api;composer;current-api")
+add_test(NAME quantapdf.native_content_edit
+  COMMAND quantapdf_native_public_render --content-edit)
+set_tests_properties(quantapdf.native_content_edit PROPERTIES
+  TIMEOUT 45 LABELS "conformance;native;public-api;edit;current-api")
 add_test(NAME quantapdf.native_composer_geometry
   COMMAND quantapdf_native_public_render --composer-geometry)
 set_tests_properties(quantapdf.native_composer_geometry PROPERTIES
@@ -186,6 +204,14 @@ add_test(NAME quantapdf.native_graphics_state
   COMMAND quantapdf_native_public_render --graphics-state)
 set_tests_properties(quantapdf.native_graphics_state PROPERTIES
   TIMEOUT 45 LABELS "conformance;native;public-api;graphics-state")
+add_test(NAME quantapdf.native_form_xobjects
+  COMMAND quantapdf_native_public_render --form-xobjects)
+add_test(NAME quantapdf.native_inline_images
+  COMMAND quantapdf_native_public_render --inline-images)
+set_tests_properties(quantapdf.native_inline_images PROPERTIES
+  TIMEOUT 45 LABELS "conformance;native;public-api;image")
+set_tests_properties(quantapdf.native_form_xobjects PROPERTIES
+  TIMEOUT 45 LABELS "conformance;native;public-api;form")
 target_link_libraries(quantapdf_native_public_render PRIVATE
   QuantaPDF::QuantaPDF quantapdf_backend qpdf::libqpdf ZLIB::ZLIB)
 if(MSVC)
@@ -206,6 +232,40 @@ set_tests_properties(quantapdf.native_public_render PROPERTIES
 # On CI #2318, the unsplit legacy public ASan test took 42.58/45 sec.
 add_test(NAME quantapdf.native_public_ttf
   COMMAND quantapdf_native_public_render --public-ttf)
+add_test(NAME quantapdf.native_affine_text
+  COMMAND quantapdf_native_public_render --affine-text)
+add_test(NAME quantapdf.native_text_modes
+  COMMAND quantapdf_native_public_render --text-modes)
+add_test(NAME quantapdf.native_cjk
+  COMMAND quantapdf_native_public_render --cjk)
+add_test(NAME quantapdf.native_usecmap
+  COMMAND quantapdf_native_public_render --usecmap)
+add_test(NAME quantapdf.native_gb1
+  COMMAND quantapdf_native_public_render --gb1)
+add_test(NAME quantapdf.native_cjk_collections
+  COMMAND quantapdf_native_public_render --cjk-collections)
+if(WIN32)
+  target_link_libraries(quantapdf_native_public_render PRIVATE gdi32)
+  add_test(NAME quantapdf.native_installed_cjk
+    COMMAND quantapdf_native_public_render --installed-cjk)
+  set_tests_properties(quantapdf.native_installed_cjk PROPERTIES
+    TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;text")
+endif()
+add_test(NAME quantapdf.native_large_page
+  COMMAND quantapdf_native_public_render --large-page)
+set_tests_properties(quantapdf.native_large_page PROPERTIES
+  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;text;geometry")
+add_test(NAME quantapdf.native_winansi_ttf
+  COMMAND quantapdf_native_public_render --winansi-ttf)
+add_test(NAME quantapdf.native_symbol_ttf
+  COMMAND quantapdf_native_public_render --symbol-ttf)
+add_test(NAME quantapdf.native_glyph_names
+  COMMAND quantapdf_native_public_render --glyph-names)
+set_tests_properties(quantapdf.native_affine_text quantapdf.native_text_modes
+  quantapdf.native_cjk quantapdf.native_winansi_ttf quantapdf.native_symbol_ttf
+  quantapdf.native_glyph_names quantapdf.native_usecmap quantapdf.native_gb1
+  quantapdf.native_cjk_collections PROPERTIES
+  TIMEOUT 45 LABELS "conformance;native;no-pdfium;public-api;text")
 add_test(NAME quantapdf.native_public_m2a
   COMMAND quantapdf_native_public_render --public-m2a)
 add_test(NAME quantapdf.native_public_userunit7
@@ -294,7 +354,7 @@ add_executable(quantapdf_native_source_stage_oom
   "${PROJECT_SOURCE_DIR}/src/resource/resource_registry.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 target_compile_definitions(quantapdf_native_source_stage_oom PRIVATE
@@ -425,6 +485,20 @@ add_test(NAME quantapdf.native_graphics_state_oom
   COMMAND quantapdf_native_source_stage_oom --graphics-state)
 set_tests_properties(quantapdf.native_graphics_state_oom PROPERTIES
   TIMEOUT 40 LABELS "conformance;native;graphics-state;source-staging;oom")
+add_test(NAME quantapdf.native_form_xobjects_oom
+  COMMAND quantapdf_native_source_stage_oom --form-xobjects)
+add_test(NAME quantapdf.native_inline_images_oom
+  COMMAND quantapdf_native_source_stage_oom --inline-images)
+set_tests_properties(quantapdf.native_inline_images_oom PROPERTIES
+  TIMEOUT 45 LABELS "conformance;native;oom;image")
+add_test(NAME quantapdf.native_text_modes_oom
+  COMMAND quantapdf_native_source_stage_oom --text-modes)
+add_test(NAME quantapdf.native_cjk_oom
+  COMMAND quantapdf_native_source_stage_oom --cjk)
+set_tests_properties(quantapdf.native_text_modes_oom quantapdf.native_cjk_oom PROPERTIES
+  TIMEOUT 40 LABELS "conformance;native;text;source-staging;oom")
+set_tests_properties(quantapdf.native_form_xobjects_oom PROPERTIES
+  TIMEOUT 40 LABELS "conformance;native;form;source-staging;oom")
 
 add_test(NAME quantapdf.native_content_stream_oom
   COMMAND quantapdf_native_source_stage_oom --content-streams)
@@ -580,7 +654,7 @@ set_tests_properties(quantapdf.native_curved_clip PROPERTIES
 quantapdf_native_test(quantapdf_native_two_owned_clip_v5
   native/test_native_two_owned_clip_v5.c
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 
@@ -590,7 +664,7 @@ quantapdf_native_test(quantapdf_native_two_clip_device
   native/test_native_two_clip_device.c
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 # Original PDF two-leaf Clip ownership through the public render API.
@@ -617,7 +691,7 @@ add_executable(quantapdf_native_two_clip_source_oom
   "${PROJECT_SOURCE_DIR}/src/resource/resource_registry.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 target_compile_definitions(quantapdf_native_two_clip_source_oom PRIVATE
@@ -648,7 +722,7 @@ quantapdf_native_test(quantapdf_native_clipped_path_device
   native/test_native_clipped_path_device.c
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 
@@ -678,7 +752,7 @@ add_executable(quantapdf_native_clipped_path_source_oom
   "${PROJECT_SOURCE_DIR}/src/resource/resource_registry.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 target_compile_definitions(quantapdf_native_clipped_path_source_oom PRIVATE
@@ -730,7 +804,7 @@ add_executable(quantapdf_native_bounded_clip_pairs_oom
   "${PROJECT_SOURCE_DIR}/src/resource/resource_registry.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 target_compile_definitions(quantapdf_native_bounded_clip_pairs_oom PRIVATE
@@ -761,7 +835,7 @@ quantapdf_native_test(quantapdf_native_clip_states_device
   native/test_native_clip_states_device.c
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 
@@ -791,7 +865,7 @@ add_executable(quantapdf_native_clip_states_source_oom
   "${PROJECT_SOURCE_DIR}/src/resource/resource_registry.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 target_compile_definitions(quantapdf_native_clip_states_source_oom PRIVATE
@@ -822,7 +896,7 @@ quantapdf_native_test(quantapdf_native_compound_clip_device
   native/test_native_compound_clip_device.c
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 
@@ -852,7 +926,7 @@ add_executable(quantapdf_native_compound_clip_source_oom
   "${PROJECT_SOURCE_DIR}/src/resource/resource_registry.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 target_compile_definitions(quantapdf_native_compound_clip_source_oom PRIVATE
@@ -882,7 +956,7 @@ quantapdf_native_test(quantapdf_native_unclipped_prefix_device
   native/test_native_unclipped_prefix_device.c
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 
@@ -912,7 +986,7 @@ add_executable(quantapdf_native_unclipped_prefix_source_oom
   "${PROJECT_SOURCE_DIR}/src/resource/resource_registry.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 target_compile_definitions(quantapdf_native_unclipped_prefix_source_oom PRIVATE
@@ -942,7 +1016,7 @@ quantapdf_native_test(quantapdf_native_sibling_clip_device
   native/test_native_sibling_clip_device.c
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 
@@ -972,7 +1046,7 @@ add_executable(quantapdf_native_sibling_clip_source_oom
   "${PROJECT_SOURCE_DIR}/src/resource/resource_registry.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_ir_v1.c"
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 target_compile_definitions(quantapdf_native_sibling_clip_source_oom PRIVATE
@@ -1286,7 +1360,7 @@ set_tests_properties(quantapdf.native_v10_opaque_gs PROPERTIES
 # winding-edge tests; same 8m work limit and fail-closed partial shapes.
 quantapdf_native_test(quantapdf_native_full_canvas_rect_budget
   native/test_native_full_canvas_rect_budget.c
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 
@@ -1343,7 +1417,7 @@ set_tests_properties(quantapdf.native_v10_wstar_compound PROPERTIES
 # No PDFium, qpdf output, raster fallback or second sampler.
 quantapdf_native_test(quantapdf_native_clipped_region_budget
   native/test_native_clipped_region_budget.c
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 
@@ -1354,7 +1428,7 @@ quantapdf_native_test(quantapdf_native_clipped_region_budget
 quantapdf_native_test(quantapdf_native_two_gs_visible_budget
   native/test_native_two_gs_visible_budget.c
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 
@@ -1364,7 +1438,7 @@ quantapdf_native_test(quantapdf_native_two_gs_visible_budget
 quantapdf_native_test(quantapdf_native_three_gs_visible_budget
   native/test_native_three_gs_visible_budget.c
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 
@@ -1373,7 +1447,7 @@ quantapdf_native_test(quantapdf_native_three_gs_visible_budget
 quantapdf_native_test(quantapdf_native_three_gs_branch_budget
   native/test_native_three_gs_branch_budget.c
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 
@@ -1382,7 +1456,7 @@ quantapdf_native_test(quantapdf_native_three_gs_branch_budget
 quantapdf_native_test(quantapdf_native_three_gs_branch_stroke_work
   native/test_native_three_gs_branch_stroke_work.c
   $<TARGET_OBJECTS:quantapdf_native_raster_objects>
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 
@@ -1390,7 +1464,7 @@ quantapdf_native_test(quantapdf_native_three_gs_branch_stroke_work
 # Compile the SAME shipped C11 sampler, no alternate painter/QPDF/PDFium.
 add_executable(quantapdf_native_two_curved_clip_c11
   test_native_two_curved_clip_c11.c
-  "${PROJECT_SOURCE_DIR}/src/render/ir_raster_v1.c"
+  ${quantapdf_scene_sources}
   "${PROJECT_SOURCE_DIR}/src/render/ir_raster.c"
   "${PROJECT_SOURCE_DIR}/src/render/native_device_plan.c")
 target_include_directories(quantapdf_native_two_curved_clip_c11 PRIVATE

@@ -1,9 +1,11 @@
-# Native linear and solid cubic Stroke profile
+# Native linear and cubic strokes
 
-The private scoped renderer V2 expands admitted linear and solid cubic Stroke paths into owned fill
-geometry before the native V1 sample/Clip consumer. This advances #213 toward
-#208. Public page rendering still uses PDFium; the production runtime, SDK
-linkage and final removal gates remain open. No public C11 ABI changes.
+The C11 stroke compiler expands solid and dashed paths into nonzero fills.
+The ordered page scene borrows a reusable outline buffer during compilation.
+The private scoped renderer V2 owns its detached fill geometry. Both use the
+same segment, cap, join and cubic algorithms. The [SDK guide](../native-sdk.md#path-strokes)
+describes the public page renderer. Historical provider comparisons below
+record earlier measurements.
 
 ## Admitted geometry
 
@@ -56,9 +58,9 @@ unplanned entry point uses the authored transform and an identity device map.
 An excessive segment count, unrepresentable float precision, singular/nonfinite
 transform or insufficient output/edge/sample capacity fails atomically.
 
-## Solid cubic normal strips
+## Cubic normal strips
 
-Solid MOVE/LINE/CUBIC/CLOSE paths also use the same private V2 entry points.
+Solid paths and the painted portions of dashed paths share this geometry.
 A regular cubic is subdivided with de Casteljau into convex quadrilateral
 normal strips. Adjacent leaves share the same exact tangent cross-section;
 there is no authored line join at an artificial subdivision vertex. Joins
@@ -90,6 +92,15 @@ tangent discrepancies from shared subdivision arithmetic. The smaller of
 this and the cone bound is used. A monotone collinear cubic is exactly its
 line segment as a geometric set, regardless of parameter speed.
 
+For a repeated initial control (`v`), removing the common factor `t` from
+the derivative leaves the linear blend of `2*d1` and `d2`. At a repeated
+final control (`y`), removing `1-t` leaves `d0` and `2*d1`. With lengths
+`w0,w1 > 0` and endpoint unit-vector distance `D`, the weighted mean of
+the unit vectors differs from their linear interpolation by at most
+`D*|w0-w1|/(4*min(w0,w1))`, since `t*(1-t) <= 1/4`. Normalizing that
+mean adds at most `D²/4`. The same endpoint discrepancy and cone checks
+still apply.
+
 For half-width `r`, the center bound plus `r` times the normal bound must map
 to at most 1/32 pixel under the combined authored/FIT Frobenius bound. Every
 emitted vertex in a curved operation, including caps and joins, also passes
@@ -104,9 +115,7 @@ Subdivision has maximum depth 16, 65536 visited nodes per operation and at
 most 1024 accepted strips/linear segments across all its subpaths. The existing
 10240-command, coordinate, actual expanded-edge and global sample-work limits
 also apply. Internal stationary points/cusps and exhausted limits refuse
-atomically. An operation containing both a cubic and a dash array is still
-unsupported: curve arc-length, dash phase and dash endpoint tangents are a
-separate qualification contract. No fixed-step or linear fallback is used.
+atomically.
 
 ## Dash pattern
 
@@ -272,21 +281,42 @@ Those fixtures retain the fixed aggregate mean/gross comparison but do not
 assert the provider-specific center pixel; the native numerical goldens follow
 the PDF specification rather than copying that behavior.
 
-## Dashed cubic admission boundary
+## Dashed cubic arc length
 
-Dashed cubics are admitted only when every cubic segment is an exact monotone
-collinear trace. Its two control points must lie exactly on the endpoint line
-and occur in nondecreasing order along that line (in either direction). Such
-a cubic has the same geometric trace and arc length as its endpoint segment,
-so it is lowered to that segment and reuses the already-qualified user-space
-dash/phase logic. This also supports mixed line/collinear-cubic paths without
-changing dash distance at the authored segment boundary.
+The dash cursor carries the remaining user-space distance through each
+authored segment, including the closing edge. A monotone collinear cubic
+uses its exact endpoint distance. For a regular cubic, chord length `L` and
+control polygon length `U` bracket its arc length. Let `M` be the Frobenius
+norm of the complete linear map into device space, `N` the cubic count and
+`d` the shortest positive pattern entry. Subdivide until each parameter
+interval of size `h` has
+`U-L <= (h/N) * min(1/(512*M), d/64)` and a forward derivative cone.
+The sizes sum to one per cubic. The estimate `(L+U)/2` and the sum of
+the two half-interval estimates both lie inside the bracket. The compiler
+uses the finer measurement and accumulates the absolute change between
+estimates to resolve endpoint ties, including across off intervals.
 
-Non-collinear curves and collinear reversing curves remain explicit
-`QUANTAPDF_ERROR_UNSUPPORTED` refusals. No fixed-step curve flattening,
-parameter-distance approximation, retry or alternate renderer is used.
-General curved arc-length/phase and curve dash endpoint tangents remain open
-work under #213.
+Each prefix of a leaf has a length bracket at least as tight as the leaf's
+bracket. The compiler bisects the parameter at most 48 times for an interior
+dash boundary. A distance within the estimated refinement error of an
+authored endpoint is treated as a tie. Using the full chord bound here
+would incorrectly drop some joins. The C11 test distinguishes a butt cap
+at length 16 from a miter at 16 + 1/8192. Only actual pattern cuts split the original
+cubic into painted and unpainted pieces. Measurement leaves consume no
+outline edges and introduce no joins. The split controls give the tangent
+for both caps at a zero-length dash.
+
+### Physical hairlines
+
+The ordered scene measures the pattern in the pen's user space, even for
+zero width. Affine maps commute with de Casteljau subdivision, so the same
+cut parameter selects the matching point on the transformed centerline.
+The outline uses page-space controls and tangents, with the local origin
+kept as a separate translation. In this space the physical scale is
+`dpi/72` in both directions. A pen diameter of `72/dpi` points gives one
+device pixel under nonuniform scale, shear and reflection. The full pen
+transform bounds the arc-length error, while the page-to-device scale
+bounds the error of the resulting strips and caps.
 
 ## Bounds, ownership and refusal
 
@@ -294,9 +324,9 @@ The outline compiler accepts at most 1024 authored commands. Its fixed maximum
 is 10240 output commands, with coordinates bounded to +/-1000000 before and
 after expansion. It checks nonzero polygon area after conversion to Composer
 float storage. Every emitted edge counts against the caller's edge budget.
-Dash phase traversal, zero transitions and segment splitting share a 65536-step
-cap per operation;
-non-progressing arithmetic refuses rather than looping or dropping a dash.
+Dash phase traversal, length subdivision, bisection, zero transitions and
+segment splitting share a 65536-step cap per operation. Arithmetic that
+cannot advance the cursor rejects the operation.
 The scoped V2 renderer builds bounded outlines before partitioning the global
 budgets, using their actual expanded edge counts as Stroke weights. Clip
 weights retain their authored command bounds. The sampler preflights actual
@@ -310,12 +340,10 @@ are disposed on success or any failure. No source, Graph, qpdf, PDFium or
 provider state is retained. A late unsupported layer discards
 the complete final image. Every failure resets the caller's image output.
 
-Hairlines/zero width, dashed curves, alpha, paint resources, general/near/
-nonterminal reversal cusps, move-only/all-zero subpaths, closed linear
-subpaths with fewer than three distinct vertices, invalid coordinates and
-exhausted budgets remain explicit refusals. This profile requires MOVE after
-CLOSE to begin another subpath. Fill+Stroke combined operations remain outside
-this profile. No provider fallback or best-effort partial painting exists.
+The detached V2 entry rejects hairlines, alpha, paint resources, unsupported
+cusps, degenerate dashed subpaths, invalid coordinates and exhausted budgets.
+It requires MOVE after CLOSE to begin another subpath. The public ordered
+scene handles combined painting as successive fill and stroke operations.
 
 V1 and its pinned M2 rectangular Stroke admission remain unchanged. V2 is an
 explicit private entry point, rather than a retry after V1 rejection. In
@@ -324,7 +352,7 @@ V1/M2; it is not claimed as a V2 positive.
 
 ## Evidence
 
-`quantapdf.native_stroke_polyline_v1` compiles as strict pure C11 without qpdf
+`quantapdf_native_stroke_polyline` compiles as strict pure C11 without qpdf
 or PDFium linkage. Numerical goldens cover miter/bevel/limit behavior, caps,
 explicit closing, overlapping contour union, transformed widths, FIT scaling,
 round-sector coverage, short-segment spill prevention, measured float chord
@@ -334,6 +362,15 @@ late-operation atomic rejection. Dash goldens cover odd repetition, modulo
 phase equivalence, on/off probes, restart at MOVE, crossing/ending at a vertex,
 closed-seam caps, all-off output, maximum array length, exact expanded-edge
 budgets, expansion exhaustion and immutable dash arrays.
+
+`quantapdf.native_cubic_fill` compares complete public RGB output with
+independently cut solid cubic segments. Its analytic examples include
+`s(t)=12t+4t³` and `s(t)=8((1+t²)^(3/2)-1)`. Tests cover interior cuts,
+repeated controls, phase changes, zero entries, tangents, closing edges
+and affine transforms. `quantapdf_native_device_ir` checks fractional-DPI
+RGBA regions, the exact edge quota, one fewer edge and an all-off curve.
+
+### Historical provider comparisons
 
 `quantapdf.native_stroke_polyline_oracle` generates 30 original source PDFs
 with three content streams, captures Graph, lowers owned IR and destroys all

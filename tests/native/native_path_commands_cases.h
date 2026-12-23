@@ -162,9 +162,14 @@ static int path_commands_cases(const std::string& filename,bool multi=false,unsi
     for(unsigned clip:{0u,1u})for(bool encrypted:{false,true})
         CHECK(run(3u,primitive,clip,false,true,encrypted,zeros)==EXIT_SUCCESS);
     }
-    for(bool encrypted:{false,true})for(int invalid:{1,2,3,4,5}) {
-        const auto sample=selection>=11u?native_path_commands::create_contours(invalid==5?129u:17u,0u,0u,false,false,encrypted,0u,0u,1u,invalid,selection==12u,false,8u):selection>=6u?native_path_commands::create_states(invalid==5?129u:17u,0u,0u,false,false,encrypted,0u,4u,invalid,selection>=9u):multi?native_path_commands::create_contours(invalid==5?129u:17u,0u,0u,false,false,encrypted,0u,0u,1u,invalid,selection==3u):
-            native_path_commands::create(invalid==5?129u:17u,0u,0u,false,false,encrypted,0u,invalid);
+    // 129 rectangles cross the first 512-edge allocation. Verify the same
+    // winding and clipping after the retained edge storage moves.
+    for(bool encrypted:{false,true})
+        CHECK(run(129u,0u,0u,false,false,encrypted,0u,
+            selection>=6u && selection<=10u?4u:0u,1u,false,8u)==EXIT_SUCCESS);
+    for(bool encrypted:{false,true})for(int invalid:{1,2,3,4}) {
+        const auto sample=selection>=11u?native_path_commands::create_contours(17u,0u,0u,false,false,encrypted,0u,0u,1u,invalid,selection==12u,false,8u):selection>=6u?native_path_commands::create_states(17u,0u,0u,false,false,encrypted,0u,4u,invalid,selection>=9u):multi?native_path_commands::create_contours(17u,0u,0u,false,false,encrypted,0u,0u,1u,invalid,selection==3u):
+            native_path_commands::create(17u,0u,0u,false,false,encrypted,0u,invalid);
         CHECK(write_pdf(filename,sample.bytes));quantapdf_document *document=nullptr;quantapdf_page *page=nullptr;
         OK(quantapdf_open(filename.c_str(),encrypted?"reader":nullptr,&document));CHECK(std::remove(filename.c_str())==0);
         OK(quantapdf_load_page(document,1,&page));quantapdf_close(document);

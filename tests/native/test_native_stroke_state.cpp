@@ -1,7 +1,4 @@
-/* Native-only PUBLIC Source V10 acceptance of stroking-only PDF
- * graphics-state setters w/J/j. These do not affect opaque Fill or
- * RAW Image rendering, while actual Stroke remains fail-closed.
- * Original PDFs come from QPDF; no PDFium or second raster oracle. */
+/* Check w/J/j on paths and their independence from Fill and Image. */
 #include <quantapdf/quantapdf.h>
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFObjectHandle.hh>
@@ -133,6 +130,27 @@ struct case_data {
     bool blank;
 };
 static const case_data cases[]={
+    {"4 4 8 6 re S","1 w 1 0 0 rg 4 4 8 6 re S",false,false},
+    {"1 0 0 rg 4 4 8 6 re f 4 4 8 6 re S",
+     "1 J 1 0 0 rg 4 4 8 6 re B",false,false},
+    {"3 5 10 2 re f","2 w 2 J 4 6 m 12 6 l S",false,false},
+    {"4 5 8 2 re f","2 w q 8 w 2 J BT ET Q 4 6 m 12 6 l S",false,false},
+    {"4 5 8 2 re f","2 0 0 1 0 0 cm 2 w 2 6 m 6 6 l S",false,false},
+    {"4 5 8 2 re f","4 6 m 12 6 l 1 0 0 2 0 0 cm 1 w S",false,false},
+    {"4 5 8 2 re 4 11 8 2 re f","2 w 4 6 m 12 6 l 4 12 m 12 12 l S",false,false},
+    {"4 4 8 6 re 4 4 m 4 12 l S","4 4 8 6 re 4 12 l S",false,false},
+    {"4 w 1 J 4 6 m 12 6 l S","4 w 1 j 4 6 m 12 6 l s",false,false},
+    {"4 5 8 2 re f","0 1 -1 0 12 6 cm 2 w 0 0 m 0 8 l S",false,false},
+    {"4 5.875 8 0.25 re f","0.25 w 4 6 m 12 6 l S",false,false},
+    {"1 0 0 rg 4 4 m 12 4 l 12 10 l f 4 4 m 12 4 l 12 10 l S",
+     "1 0 0 rg 4 4 m 12 4 l 12 10 l B",false,false},
+    {"1 0 0 rg 4 4 m 12 4 l 12 10 l h B",
+     "BT ET 1 0 0 rg 4 4 m 12 4 l 12 10 l b",false,false},
+    {"1 0 0 rg 4 4 8 6 re 6 6 4 2 re f* 4 4 8 6 re 6 6 4 2 re S",
+     "1 0 0 rg 4 4 8 6 re 6 6 4 2 re B*",false,false},
+    {"4 4 m 12 4 l 12 10 l h B*","4 4 m 12 4 l 12 10 l b*",false,false},
+    {"4 5 8 2 re f q 16 0 0 12 8 3 cm /I Do Q 4 11 8 2 re f",
+     "2 w 4 6 m 12 6 l S q 16 0 0 12 8 3 cm /I Do Q 4 12 m 12 12 l S",true,false},
     {"", "0 w 0 J 0 j", false,true},
     {"1 0 0 rg 4 4 8 6 re f",
      "0 w 2 J 1 j 1 0 0 rg 4 4 8 6 re f",false,false},
@@ -193,9 +211,9 @@ static int negative()
         "w","1 2 w","-1 w","1000001 w","true w",
         "3 J","-1 J","1.5 J","/Cap J",
         "3 j","-1 j","1.5 j","true j",
-        "1 w 1 0 0 rg 4 4 8 6 re S",
-        "1 J 1 0 0 rg 4 4 8 6 re B",
-        "0 j BT 1 Tr ET",
+        "1 w 1 0 0 rg 4 4 8 6 re 1 S",
+        "1 J 1 0 0 rg 4 4 8 6 re 1 B",
+        "0 j BT /Span MP ET",
         "0 w 0 J 1 j Q",
         "0 w /Missing Do"
     };

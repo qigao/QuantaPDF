@@ -26,6 +26,13 @@ struct quantapdf_qpdf_page_geometry {
 
 quantapdf_status quantapdf_status_from_qpdf(QPDFExc const& error) noexcept;
 
+struct quantapdf_backend_content_request;
+struct quantapdf_qpdf_edit;
+quantapdf_status quantapdf_qpdf_borrow_edit(
+    quantapdf_qpdf_edit *edit,QPDF **pdf) noexcept;
+quantapdf_status quantapdf_qpdf_page_content(
+    QPDF& pdf, int page_index, const quantapdf_backend_content_request& request) noexcept;
+
 QPDFObjectHandle quantapdf_qpdf_inherited_value(QPDFObjectHandle page,
     char const *key);
 quantapdf_status quantapdf_qpdf_load_page_geometry(QPDF& pdf, int page_index,

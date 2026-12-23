@@ -31,6 +31,9 @@ typedef struct quantapdf_source_canvas {
      * projection for geometry/plan identity. No QPDF owner escapes Source. */
     char ascii[96];
     double width_points, height_points;
+    /* Only Source knows when it has validated a specialized geometry.
+     * Ordinary scenes must never be classified by page size or draw count. */
+    int exact_cubics, three_branch;
 } quantapdf_source_canvas;
 
 /* Unique payload ownership; zero initialization creates an empty model.

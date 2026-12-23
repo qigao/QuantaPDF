@@ -7,9 +7,24 @@
 #include <optional>
 #include <vector>
 
+class QPDF;
+
 namespace quantapdf::detail {
 
 struct image_stream_error { quantapdf_status status; };
+
+// One BI object, fed exclusively by qpdf's content callbacks. The returned
+// stream borrows its scratch document and the current resource dictionary.
+class inline_image_reader {
+public:
+    bool consume(QPDFObjectHandle token); // true only at the matching EI
+    QPDFObjectHandle stream(QPDF& scratch, QPDFObjectHandle resources);
+private:
+    enum class stage { entries, data, end, complete } state = stage::entries;
+    QPDFObjectHandle entries = QPDFObjectHandle::newDictionary();
+    std::optional<QPDFObjectHandle> key;
+    QPDFObjectHandle payload;
+};
 
 std::vector<unsigned char> qpdf_read_stream(QPDFObjectHandle stream,
     size_t limit, qpdf_stream_decode_level_e level);

@@ -205,7 +205,9 @@ static const scenario cases[]={
     {"gs-partial-opacity",opaque_group,"<< /CA 1 /ca 0.5 >>",
         black_paint,QUANTAPDF_OK,false,128u},
     {"gs-stroke-opacity",opaque_group,"<< /CA 0.5 /ca 1 >>",
-        black_paint,QUANTAPDF_ERROR_UNSUPPORTED,false},
+        black_paint,QUANTAPDF_OK,false},
+    {"gs-stroke-alpha-only",opaque_group,"<< /CA 0.5 /ca 1 >>",
+        "BT ET /a0 gs 12 w 0 6 m 16 6 l S",QUANTAPDF_OK,false,128u},
     {"gs-multiply",opaque_group,"<< /CA 1 /ca 1 /BM /Multiply >>",
         black_paint,QUANTAPDF_OK,false},
     {"gs-soft-mask",opaque_group,
@@ -220,11 +222,11 @@ static const scenario cases[]={
     {"gs-unsafe-AIS",opaque_group,"<< /ca 1 /AIS true >>",
         black_paint,QUANTAPDF_ERROR_UNSUPPORTED,false},
     {"gs-late-text",opaque_group,opaque_state,
-        "q /a0 gs 0 0 16 12 re f Q BT 1 Tr ET",
+        "q /a0 gs 0 0 16 12 re f Q BT /Span MP ET",
         QUANTAPDF_ERROR_UNSUPPORTED,false},
     {"gs-late-stroke",opaque_group,opaque_state,
         "q /a0 gs 0 0 16 12 re f Q "
-        "0 0 m 16 12 l S",QUANTAPDF_ERROR_UNSUPPORTED,false}
+        "0 0 m 16 12 l S",QUANTAPDF_OK,false}
 };
 
 static int run(const std::string& original)
@@ -314,9 +316,9 @@ static int run(const std::string& original)
     CHECK(data!=nullptr && count==original_rgb.size() &&
           std::memcmp(data,original_rgb.data(),count)==0);
     quantapdf_drop_bitmap(retained);
-    CHECK(positives==8u && refusals==16u);
+    CHECK(positives==11u && refusals==14u);
     std::printf("Native original opaque gs/group: 1 real external solid-black, "
-                "6 generated black positives, 1 half-opacity gray, 16 exact atomic refusals\n");
+                "8 generated black positives, 2 half-opacity gray, 14 exact atomic refusals\n");
     return EXIT_SUCCESS;
 }
 #include "native_ttf_public_cases.h"

@@ -54,7 +54,7 @@ static bool write_pdf(const std::string& bytes)
 /* Compact 16x12 originals bound even four independently sampled layers
  * at 144 DPI/UserUnit 1.25 within the unchanged 8m global work budget.
  * A separate 64x48 original deliberately exceeds that budget below.
- * selected=2 walks past a blank leaf and an unsupported Text leaf in
+ * selected=2 walks past a blank leaf and a leaf containing unsupported MP in
  * a nested PageTree. Only Image profiles receive an Image resource. */
 static std::string original(const std::string& first,
                             const configuration& cfg,bool with_image=false,
@@ -73,7 +73,7 @@ static std::string original(const std::string& first,
         blank.replaceKey("/Parent",pages);
         blank.replaceKey("/Contents",pdf->newStream(""));
         auto text=pdf->makeIndirectObject(Obj::parse(page_dictionary));
-        text.replaceKey("/Contents",pdf->newStream("BT 1 Tr ET"));
+        text.replaceKey("/Contents",pdf->newStream("BT /Span MP ET"));
         parent=pdf->makeIndirectObject(Obj::parse("<< /Type /Pages >>"));
         parent.replaceKey("/Parent",pages);
         parent.replaceKey("/Kids",Obj::newArray({text,page}));
@@ -648,8 +648,8 @@ static int atomic_refusals()
         one_prefix(triangle_a)+"h W n "+full_red+"Q",
         one_prefix(triangle_a)+"2 3 m 2 11 10 11 10 c 10 2 l W n "+full_red+"Q",
         one_prefix(triangle_a)+"2 2 m 14 2 l 8 -1000001 l W n "+full_red+"Q",
-        ready+" BT 1 Tr ET",
-        ready+" 2 2 m 10 8 l S",
+        ready+" BT /Span MP ET",
+        ready+" 2 2 m 10 8 l 1 S",
         ready+" Q",
         prefix+full_red
     };

@@ -29,16 +29,20 @@ sourced documents with separate license/provenance admission).
 
 At 72/96/144 DPI, each of 12 originals is executed in canonical order
 and two exact xorshift32/Fisher-Yates permutations (seeds `0x4cf5ad11`
-and `0x9e3779b9`): **108 executions, 63 accepted and 45 atomically
+and `0x9e3779b9`), with **108 executions, 90 accepted and 18 atomically
 refused**. Distinct red/green 1x1 images deliberately reuse the resource
 name `/I` across *different* documents; clipped blue Image/PATH cases
 verify no resource/color/Clip state leakage. Bad originals cover missing
-XObject name (FORMAT), late Text with unsupported `Tr=1`, Form XObject,
-DefaultRGB override and late `Tr=1` after Image (UNSUPPORTED). Empty
-`BT/ET` is legal and covered by the Text/path RGB matrix. All failed
-renders must publish a null Bitmap. The original zero-ink CMYK image now
-qualifies a fully white page at each DPI. It retains its original fixture
-ID `reject-cmyk-image`, PDF bytes and SHA-256.
+XObject name (FORMAT) and DefaultRGB override (UNSUPPORTED).
+`reject-late-text` and `reject-image-late-text` retain their original
+IDs and bytes. Their empty `BT 1 Tr ET` leaves the prior red path or
+green image intact. Before stroke support these cases accounted for
+18 additional refusals (72 accepted, 36 refused). All failed
+renders must publish a null Bitmap. The original zero-ink CMYK image and
+empty Form both produce fully white pages at each DPI. They retain their
+original IDs `reject-cmyk-image` and `reject-form-xobject`, PDF bytes and
+SHA-256. The earlier run before ordinary Form support accepted 63 calls
+and refused 45.
 
 ## Scope and non-claims
 

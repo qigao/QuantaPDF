@@ -468,6 +468,22 @@ static int native_image_depth_cases(const std::string& filename)
     stencil.stencil_entries = "";
     CHECK(render_only(create(stencil, fault::none, "[0 0 2 1]", "q 2 0 0 1 0 0 cm /I Do Q"),
         2u, 1u, {0u, 0u, 0u, 255u, 255u, 255u}) == EXIT_SUCCESS);
+    for(const char *paint:{"1 .25 0 .25 k", "BT /DeviceCMYK cs 1 .25 0 .25 scn ET"}) {
+        const std::string content=std::string(paint)+" 0 1 1 0 K 2 0 0 1 0 0 cm /I Do";
+        CHECK(render_only(create(stencil, fault::none, "[0 0 2 1]",content.c_str()),
+            2u, 1u, {0u, 128u, 191u, 255u, 255u, 255u}) == EXIT_SUCCESS);
+    }
+    // Unused DefaultCMYK leaves gray and RGB alone. A paint that selects
+    // the overridden space requires the profile, even after an earlier draw.
+    for(const char *paint:{"1 0 0 0 K 0 0 m 2 1 l S", "0 1 1 0 k 0 0 2 1 re f",
+                           "BT /DeviceCMYK cs ET 2 0 0 1 0 0 cm /I Do"}) {
+        const std::string content=std::string("0 g 0 0 1 1 re f ")+paint;
+        CHECK(render_only(create(stencil, fault::default_cmyk, "[0 0 2 1]",content.c_str()),
+            0u,0u,{},QUANTAPDF_ERROR_UNSUPPORTED)==EXIT_SUCCESS);
+    }
+    for(const char *paint:{"0 1 1 k", "BT 0 1 1 k ET"})
+        CHECK(render_only(create(stencil, fault::none, "[0 0 2 1]",paint),
+            0u,0u,{},QUANTAPDF_ERROR_FORMAT)==EXIT_SUCCESS);
 
     // Reuse the XObject with a different fill in the same q frame as a clip
     // and BT/ET. Q must restore both the red fill and the original clip.

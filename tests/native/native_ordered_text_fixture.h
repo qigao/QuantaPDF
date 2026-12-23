@@ -57,7 +57,7 @@ inline original create(size_t count,int kind,bool encrypted,size_t depth=0u,int 
     }
     if(invalid==1)parts[2]+="Q ";
     if(invalid==2)parts[2]+="BT /Missing 2 Tf <0051> Tj ET ";
-    if(invalid==3)parts[2]+="1 1 2 2 re S ";
+    if(invalid==3)parts[2]+="1 1 2 2 re 1 S ";
     if(invalid==4)parts[2]+="BT /F 2 Tf <0051> Tj ";
     std::vector<O> contents;
     for(size_t i=0u;i<parts.size();++i) {

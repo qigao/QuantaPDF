@@ -42,6 +42,69 @@ apply to those source files. They are not PDFium runtime dependencies.
 Feature acceptance uses new deterministic native-only fixtures and
 negative tests; no external/reference renderer comparison is performed.
 
+## Adobe CJK CMaps
+
+The runtime contains numeric tables derived from these Adobe resources.
+
+- [Adobe-GB1 encodings](https://github.com/adobe-type-tools/cmap-resources/tree/f5cf3bca7fdfeaceb77aa82847e974f2306c20b4/Adobe-GB1-6/CMap)
+  include GB-EUC-H 9.006, GBpc-EUC-H 9.006, GBK-EUC-H 11.006, GBKp-EUC-H
+  1.005, GBK2K-H 1.009, UniGB-UCS2-H 12.006 and UniGB-UTF16-H 1.018.
+- [Adobe-GB1-UCS2 9.000](https://github.com/adobe-type-tools/mapping-resources-pdf/blob/2dd5e53fb74a01718b9dfd448a0d1cce6fff2aa5/pdf2unicode/Adobe-GB1-UCS2)
+  supplies the CID-to-Unicode mappings through supplement 5.
+- [Adobe-GB1-6 cid2code.txt, 2023-09-21](https://github.com/adobe-type-tools/cmap-resources/blob/f5cf3bca7fdfeaceb77aa82847e974f2306c20b4/Adobe-GB1-6/cid2code.txt)
+  supplies the 288 additional Unicode values for supplement 6.
+
+- Horizontal [Adobe-CNS1-7](https://github.com/adobe-type-tools/cmap-resources/tree/f5cf3bca7fdfeaceb77aa82847e974f2306c20b4/Adobe-CNS1-7/CMap),
+  [Adobe-Japan1-7](https://github.com/adobe-type-tools/cmap-resources/tree/f5cf3bca7fdfeaceb77aa82847e974f2306c20b4/Adobe-Japan1-7/CMap)
+  and [Adobe-Korea1-2](https://github.com/adobe-type-tools/cmap-resources/tree/f5cf3bca7fdfeaceb77aa82847e974f2306c20b4/Adobe-Korea1-2/CMap)
+  encodings listed in the [SDK manual](docs/native-sdk.md#horizontal-cmaps).
+  The [PDF Unicode resources](https://github.com/adobe-type-tools/mapping-resources-pdf/tree/2dd5e53fb74a01718b9dfd448a0d1cce6fff2aa5/pdf2unicode)
+  supply Adobe-CNS1-UCS2, Adobe-Japan1-UCS2 and Adobe-Korea1-UCS2.
+
+`tools/qualification/native_cjk_cmaps.py` checks the original SHA-256 values
+and converts the code spaces, notdef ranges, character mappings and UTF-16BE
+destinations into shared blocks, indexed values and ranges in
+`src/backend/adobe_cjk_data.inc`. The original CMap programs are not shipped.
+
+Copyright 1990-2019 Adobe. All rights reserved.
+
+Copyright 1990-2020 Adobe. All rights reserved.
+
+Copyright 1990-2022 Adobe. All rights reserved.
+
+Copyright 1990-2023 Adobe. All rights reserved.
+
+Redistribution and use in source and binary forms, with or
+without modification, are permitted provided that the
+following conditions are met:
+
+Redistributions of source code must retain the above
+copyright notice, this list of conditions and the following
+disclaimer.
+
+Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following
+disclaimer in the documentation and/or other materials
+provided with the distribution.
+
+Neither the name of Adobe nor the names of its contributors
+may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 ## Adobe Core 14 font metrics
 
 - Source: Adobe Font Metrics files for the 14 PDF Core Fonts, distributed by

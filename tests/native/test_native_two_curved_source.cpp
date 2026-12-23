@@ -72,7 +72,7 @@ static std::string original(const std::string& first,
         blank.replaceKey("/Contents",pdf->newStream(""));
         auto text=pdf->makeIndirectObject(
             Obj::parse("<< /Type /Page /MediaBox [0 0 32 24] >>"));
-        text.replaceKey("/Contents",pdf->newStream("BT 1 Tr ET"));
+        text.replaceKey("/Contents",pdf->newStream("BT /Span MP ET"));
         parent=pdf->makeIndirectObject(Obj::parse("<< /Type /Pages >>"));
         parent.replaceKey("/Parent",pages);
         parent.replaceKey("/Kids",Obj::newArray({text,page}));
@@ -578,7 +578,9 @@ static int atomic_refusals()
         {prefix+image_draw+" "+path_fill+" Q "+image_draw+" "+path_fill+path_fill,
          swapped+image_draw+" "+path_fill+" Q "+image_draw+" "+path_fill+path_fill},
         {prefix+path_fill+path_fill+path_fill+path_fill+path_fill+" Q",swapped+path_fill+path_fill+path_fill+path_fill+path_fill+" Q"},
-        {ready+" q "+curve_a+" W n "+image_draw+" Q",swapped+image_draw+" Q "+single_image(curve_a)}
+        {ready+" q "+curve_a+" W n "+image_draw+" Q",swapped+image_draw+" Q "+single_image(curve_a)},
+        {ready+" [2 2] 0 d 4 4 m 20 18 20 18 20 4 c S",
+         swapped+image_draw+" Q [2] 0 d 4 4 m 20 18 20 18 20 4 c S"}
     };
     for(const auto& pair:admitted)for(int dpi:{72,96,144}) {
         configuration cfg;cfg.dpi=dpi;cfg.crop=dpi==72?0:(dpi==96?2:3);cfg.selected=dpi==144?2:0;
@@ -592,8 +594,8 @@ static int atomic_refusals()
         "q "+curve_a+" W n W* 1 n "+image_draw+" Q",
         "q "+curve_a+" W n 12 5 m 12 18 28 18 28 c 28 4 l 12 4 l h W n "+image_draw+" Q",
         "q "+curve_a+" W n 12 5 m 12 -1000001 28 18 28 5 c 28 4 l 12 4 l h W n "+image_draw+" Q",
-        ready+" BT 1 Tr ET",
-        ready+" 4 4 m 20 18 20 18 20 4 c S",
+        ready+" BT /Span MP ET",
+        ready+" [.001] 0 d 4 4 m 20 18 20 18 20 4 c S",
         prefix+"q 32 0 0 24 0 0 cm /Missing Do Q Q",
         ready+" Q",
         ready+" q",

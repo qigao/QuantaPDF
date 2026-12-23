@@ -1,4 +1,5 @@
 #include "qpdf_image_stream.h"
+#include "qpdf_device_color.h"
 #include "qpdf_composer.h"
 #include "render/ir_image_sampling.h"
 
@@ -9,7 +10,6 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
-#include <set>
 #include <utility>
 
 #ifdef QUANTAPDF_NATIVE_SOURCE_STAGE_OOM_TEST
@@ -43,11 +43,6 @@ public:
     bool finished = false;
     std::vector<unsigned char> bytes;
 };
-
-constexpr double cmyk_channel(double ink, double black, double maximum)
-{
-    return maximum - std::min(maximum, ink + black);
-}
 
 bool is_dct(Obj filter)
 {
@@ -231,17 +226,13 @@ std::array<double, 3u> image_samples::cmyk_rgb(size_t x, size_t y) const
     const auto ink = [&](unsigned channel) {
         return std::clamp(decoded(x, y, channel), 0.0, 1.0);
     };
-    const double black = ink(3u);
-    return {cmyk_channel(ink(0u), black, 1.0), cmyk_channel(ink(1u), black, 1.0),
-        cmyk_channel(ink(2u), black, 1.0)};
+    return quantapdf::detail::cmyk_rgb(ink(0u),ink(1u),ink(2u),ink(3u));
 }
 
 namespace {
 
-image_samples read_image_samples(Obj image, unsigned channels, bool indexed, size_t pixel_limit,
-    bool stencil = false)
+image_samples image_layout(Obj dict, unsigned channels, size_t pixel_limit, bool stencil)
 {
-    Obj dict = image.getDict();
     image_samples result;
     result.width = image_dimension(dict.getKey("/Width"), pixel_limit);
     result.height = image_dimension(dict.getKey("/Height"), pixel_limit / result.width);
@@ -257,6 +248,14 @@ image_samples read_image_samples(Obj image, unsigned channels, bool indexed, siz
     require(result.width <= (SIZE_MAX - 7u) / bits_per_pixel, QUANTAPDF_ERROR_UNSUPPORTED);
     result.row_bytes = (result.width * bits_per_pixel + 7u) / 8u;
     require(result.row_bytes <= image_work_limit / result.height, QUANTAPDF_ERROR_UNSUPPORTED);
+    return result;
+}
+
+image_samples read_image_samples(Obj image, unsigned channels, bool indexed, size_t pixel_limit,
+    bool stencil = false)
+{
+    Obj dict = image.getDict();
+    auto result = image_layout(dict, channels, pixel_limit, stencil);
     const size_t expected = result.row_bytes * result.height;
 
     Obj decode = dict.getKey("/Decode");
@@ -290,29 +289,143 @@ image_samples read_image_samples(Obj image, unsigned channels, bool indexed, siz
     return result;
 }
 
-unsigned device_channels(const Obj& value)
+// ISO 32000-1, tables 93 and 94. In particular /F is a filter here.
+struct abbreviation { const char *short_name, *full_name; };
+constexpr abbreviation inline_keys[] = {
+    {"/BPC", "/BitsPerComponent"}, {"/CS", "/ColorSpace"}, {"/D", "/Decode"},
+    {"/DP", "/DecodeParms"}, {"/F", "/Filter"}, {"/H", "/Height"},
+    {"/IM", "/ImageMask"}, {"/Intent", "/Intent"}, {"/I", "/Interpolate"}, {"/W", "/Width"}
+};
+
+Obj inline_filter(Obj name)
 {
-    if (value.isNameAndEquals("/DeviceGray")) return 1u;
-    if (value.isNameAndEquals("/DeviceRGB")) return 3u;
-    if (value.isNameAndEquals("/DeviceCMYK")) return 4u;
-    return 0u;
+    require(name.isName());
+    static constexpr abbreviation filters[] = {
+        {"/AHx", "/ASCIIHexDecode"}, {"/A85", "/ASCII85Decode"}, {"/LZW", "/LZWDecode"},
+        {"/Fl", "/FlateDecode"}, {"/RL", "/RunLengthDecode"},
+        {"/CCF", "/CCITTFaxDecode"}, {"/DCT", "/DCTDecode"}
+    };
+    for (const auto& entry : filters)
+        if (name.isNameAndEquals(entry.short_name)) return Obj::newName(entry.full_name);
+    require(!name.isNameAndEquals("/JPXDecode") && !name.isNameAndEquals("/JBIG2Decode"),
+            QUANTAPDF_ERROR_UNSUPPORTED);
+    return name;
 }
 
-Obj resolve_image_color_space(Obj value, Obj resources)
+Obj inline_device(Obj name)
 {
-    std::set<std::string> seen;
-    while (value.isName() && device_channels(value) == 0u) {
-        std::string name = value.getName();
-        Obj spaces = resources.isDictionary() ? resources.getKey("/ColorSpace") : Obj::newNull();
-        require(spaces.isDictionary(), QUANTAPDF_ERROR_UNSUPPORTED);
-        require(seen.size() < 16u && seen.insert(name).second);
-        value = spaces.getKey(name);
-        require(!value.isNull(), QUANTAPDF_ERROR_UNSUPPORTED);
+    if (name.isNameAndEquals("/G")) return Obj::newName("/DeviceGray");
+    if (name.isNameAndEquals("/RGB")) return Obj::newName("/DeviceRGB");
+    if (name.isNameAndEquals("/CMYK")) return Obj::newName("/DeviceCMYK");
+    return name;
+}
+
+Obj inline_space(Obj space, Obj resources)
+{
+    if (space.isArray()) {
+        require(space.getArrayNItems() == 4, QUANTAPDF_ERROR_UNSUPPORTED);
+        auto items = space.getArrayAsVector();
+        if (items[0].isNameAndEquals("/I")) items[0] = Obj::newName("/Indexed");
+        items[1] = inline_device(items[1]);
+        require(items[0].isNameAndEquals("/Indexed") && device_space_of(items[1]) != device_space::unknown &&
+                items[3].isString(), QUANTAPDF_ERROR_UNSUPPORTED);
+        return Obj::newArray(items);
     }
-    return value;
+    require(space.isName());
+    space = inline_device(space);
+    const auto status = resolve_color_space(space, resources);
+    require(status == QUANTAPDF_OK, status);
+    return space;
+}
+
+bool pdf_space(char c)
+{
+    return c == '\0' || c == '\t' || c == '\n' || c == '\f' || c == '\r' || c == ' ';
 }
 
 } // namespace
+
+bool inline_image_reader::consume(Obj token)
+{
+    if (state == stage::data) {
+        require(token.isInlineImage());
+        payload = token;
+        state = stage::end;
+    } else if (state == stage::end) {
+        require(token.isOperator() && token.getOperatorValue() == "EI");
+        state = stage::complete;
+        return true;
+    } else {
+        require(state == stage::entries && !token.isInlineImage());
+        if (token.isOperator()) {
+            require(!key && token.getOperatorValue() == "ID");
+            state = stage::data;
+        } else if (!key) {
+            require(token.isName());
+            key = token;
+        } else {
+            // Ignore non-inline keys, including Length, Type and Subtype.
+            for (const auto& entry : inline_keys) {
+                if (key->isNameAndEquals(entry.short_name) || key->isNameAndEquals(entry.full_name)) {
+                    require(!entries.hasKey(entry.full_name));
+                    entries.replaceKey(entry.full_name, token);
+                    break;
+                }
+            }
+            key.reset();
+        }
+    }
+    return false;
+}
+
+Obj inline_image_reader::stream(QPDF& scratch, Obj resources)
+{
+    require(state == stage::complete);
+    const auto mask = entries.getKey("/ImageMask");
+    require(mask.isNull() || mask.isBool());
+    const bool stencil = mask.isBool() && mask.getBoolValue();
+    unsigned channels = 1u;
+    if (!stencil) {
+        auto space = inline_space(entries.getKey("/ColorSpace"), resources);
+        entries.replaceKey("/ColorSpace", space);
+        if (!space.isArray()) channels = static_cast<unsigned>(device_space_of(space));
+        require(channels != 0u, QUANTAPDF_ERROR_UNSUPPORTED);
+    }
+    auto bytes = payload.getInlineImageValue();
+    require(bytes.size() <= image_work_limit, QUANTAPDF_ERROR_UNSUPPORTED);
+    auto filter = entries.getKey("/Filter");
+    // qpdf consumes the separator after ID but includes the one before EI.
+    // Raw rows can themselves end in any number of whitespace bytes.
+    require(!bytes.empty() && pdf_space(bytes.back()));
+    if (filter.isNull()) {
+        const auto layout = image_layout(entries, channels, SIZE_MAX, stencil);
+        const size_t expected = layout.row_bytes * layout.height;
+        require(bytes.size() > expected && std::all_of(bytes.begin() + expected, bytes.end(), pdf_space));
+        bytes.resize(expected);
+    } else {
+        bytes.pop_back();
+        if (filter.isArray()) {
+            require(filter.getArrayNItems() > 0);
+            require(filter.getArrayNItems() <= 16, QUANTAPDF_ERROR_UNSUPPORTED);
+            auto names = filter.getArrayAsVector();
+            for (auto& name : names) name = inline_filter(name);
+            entries.replaceKey("/Filter", Obj::newArray(names));
+        } else {
+            entries.replaceKey("/Filter", inline_filter(filter));
+        }
+    }
+    // Never add transient objects to the opened PDF. Only this paint's
+    // synchronous decode may use the stream, including its resource aliases.
+    scratch.emptyPDF();
+    scratch.setSuppressWarnings(true);
+    auto image = scratch.newStream(bytes);
+    auto dict = image.getDict();
+    dict.replaceKey("/Subtype", Obj::newName("/Image"));
+    // Content tokens belong to the parsing QPDF even when they are direct
+    // objects. Detach them before inserting them into another document.
+    for (const auto& name : entries.getKeys()) dict.replaceKey(name, entries.getKey(name).shallowCopy());
+    return image;
+}
 
 const unsigned char *image_colors::palette_entry(size_t index) const
 {
@@ -370,14 +483,16 @@ image_colors qpdf_read_image_colors(Obj image, Obj resources,
     Obj dict = image.getDict();
     image_colors result;
     const auto resolve = [&](Obj value) {
-        return resolve_names ? resolve_image_color_space(value, resources) : value;
+        if (resolve_names) {
+            const auto status = resolve_color_space(value, resources);
+            require(status == QUANTAPDF_OK, status);
+        }
+        return value;
     };
     const auto channels_for = [&](const Obj& space) {
-        const unsigned channels = device_channels(space);
+        const unsigned channels = static_cast<unsigned>(device_space_of(space));
         require(channels != 0u, QUANTAPDF_ERROR_UNSUPPORTED);
-        if (channels == 4u && resources.isDictionary())
-            require(resources.getKeyIfDict("/ColorSpace").getKeyIfDict("/DefaultCMYK").isNull(),
-                QUANTAPDF_ERROR_UNSUPPORTED);
+        if (channels == 4u) require(!has_default_cmyk(resources), QUANTAPDF_ERROR_UNSUPPORTED);
         return channels;
     };
     Obj space = resolve(dict.getKey("/ColorSpace"));
@@ -549,9 +664,7 @@ std::array<double, 3u> image_unblend_matte(const image_colors& colors,
         return {gray, gray, gray};
     }
     if (channels == 4u) {
-        const double black = unblend(3u);
-        return {cmyk_channel(unblend(0u), black, 1.0), cmyk_channel(unblend(1u), black, 1.0),
-            cmyk_channel(unblend(2u), black, 1.0)};
+        return cmyk_rgb(unblend(0u),unblend(1u),unblend(2u),unblend(3u));
     }
     return {unblend(0u), unblend(1u), unblend(2u)};
 }

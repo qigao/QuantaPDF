@@ -223,11 +223,33 @@ static int zero_and_outside_rectangles()
     return EXIT_SUCCESS;
 }
 
+static int scene_edge_limit()
+{
+    // A single covered pixel keeps sample work below its separate limit.
+    // All 65,536 edges contribute to the same nonzero winding count.
+    std::string path;
+    for(size_t i=0;i<16384u;++i)path+="1 0 -1 1 re ";
+    std::vector<unsigned char> rgb;
+    CHECK(rendered_rgb(original(path+"f",false,4,0),4,0,72,rgb)==EXIT_SUCCESS);
+    for(size_t i=0;i<rgb.size();++i)CHECK(rgb[i]==(i/3==23*32?0:255));
+    CHECK(write_pdf(original(path+"1 0 -1 1 re f",false,4,0)));
+    quantapdf_document *doc=nullptr;
+    quantapdf_page *page=nullptr;
+    quantapdf_bitmap *bitmap=reinterpret_cast<quantapdf_bitmap*>(uintptr_t(1));
+    OK(quantapdf_open(filename,nullptr,&doc));
+    CHECK(std::remove(filename)==0);
+    OK(quantapdf_load_page(doc,0,&page));
+    quantapdf_close(doc);
+    CHECK(quantapdf_render_page(page,&bitmap)==QUANTAPDF_ERROR_UNSUPPORTED && bitmap==nullptr);
+    quantapdf_drop_page(page);
+    return EXIT_SUCCESS;
+}
+
 static int negative(void)
 {
     const char *const invalid[]={
-        "1 0 0 rg 12 4 -8 6 re f BT 1 Tr ET",
-        "1 0 0 rg 12 4 -8 6 re f 4 4 8 6 re S",
+        "1 0 0 rg 12 4 -8 6 re f BT /Span MP ET",
+        "1 0 0 rg 12 4 -8 6 re f 4 4 8 6 re 1 S",
         "1 0 0 rg 12 4 -8 6 re f Q",
         ("q 20 6 -8 9 re W n "
          "q 16 0 0 12 8 3 cm /Missing Do Q Q")
@@ -257,6 +279,7 @@ int main()
 {
     CHECK(positive()==EXIT_SUCCESS);
     CHECK(zero_and_outside_rectangles()==EXIT_SUCCESS);
+    CHECK(scene_edge_limit()==EXIT_SUCCESS);
     CHECK(negative()==EXIT_SUCCESS);
     return EXIT_SUCCESS;
 }

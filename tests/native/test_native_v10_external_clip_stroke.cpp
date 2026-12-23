@@ -1,7 +1,5 @@
-/* The unchanged upstream 514-byte original W/n + closed blue
- * one-pixel triangle Stroke, finally through PUBLIC Source V10.
- * C11 V1's existing clip-guarded segment sampler is the only painter.
- * No PDFium oracle, graph fallback, second raster or widened quota. */
+/* Exercise the original clipped triangle and authored paths through the
+ * public ordered renderer. Compare RGB, transparent coverage and tiles. */
 #include <quantapdf/quantapdf.h>
 #include <qpdf/QPDF.hh>
 #include <qpdf/QPDFObjectHandle.hh>
@@ -115,23 +113,23 @@ static int check(const std::filesystem::path& assets)
     const sample tests[]={
         {"external-original",nullptr,QUANTAPDF_OK},
         {"same-blue-triangle",nullptr,QUANTAPDF_OK}, /* special authored below */
-        {"stroke-width-2", "2 w ",QUANTAPDF_ERROR_UNSUPPORTED},
-        {"round-cap","1 J ",QUANTAPDF_ERROR_UNSUPPORTED},
-        {"bevel-join","2 j ",QUANTAPDF_ERROR_UNSUPPORTED},
-        {"nondefault-miter","11 M ",QUANTAPDF_ERROR_UNSUPPORTED},
-        {"dash","[2 2] 0 d ",QUANTAPDF_ERROR_UNSUPPORTED},
-        {"gray-stroke","0.5 G ",QUANTAPDF_ERROR_UNSUPPORTED},
-        {"cmyk-stroke","0 0 0 1 K ",QUANTAPDF_ERROR_UNSUPPORTED},
-        {"q-scoped-stroke","q ",QUANTAPDF_ERROR_UNSUPPORTED},
+        {"stroke-width-2", "2 w ",QUANTAPDF_OK},
+        {"round-cap","1 J ",QUANTAPDF_OK},
+        {"bevel-join","2 j ",QUANTAPDF_OK},
+        {"nondefault-miter","11 M ",QUANTAPDF_OK},
+        {"dash","[2 2] 0 d ",QUANTAPDF_OK},
+        {"gray-stroke","0.5 G ",QUANTAPDF_OK},
+        {"cmyk-stroke","1 1 0 0 K ",QUANTAPDF_OK},
+        {"q-scoped-stroke","q ",QUANTAPDF_OK},
         {"late-text","",QUANTAPDF_ERROR_UNSUPPORTED}, /* special */
-        {"late-stroke","",QUANTAPDF_ERROR_UNSUPPORTED}, /* special */
-        {"no-clip","",QUANTAPDF_ERROR_UNSUPPORTED}, /* special */
-        {"open-stroke","",QUANTAPDF_ERROR_UNSUPPORTED}, /* special */
-        {"unsafe-clip-near-joins","",QUANTAPDF_ERROR_UNSUPPORTED},
-        {"scaled-centerline-width","",QUANTAPDF_ERROR_UNSUPPORTED},
-        {"scaled-original-UserUnit","",QUANTAPDF_ERROR_UNSUPPORTED},
-        {"nonisometric-96-dpi","",QUANTAPDF_ERROR_UNSUPPORTED},
-        {"late-clip-definition","",QUANTAPDF_ERROR_UNSUPPORTED}
+        {"late-stroke","",QUANTAPDF_OK}, /* special */
+        {"no-clip","",QUANTAPDF_OK}, /* special */
+        {"open-stroke","",QUANTAPDF_OK}, /* special */
+        {"unsafe-clip-near-joins","",QUANTAPDF_OK},
+        {"scaled-centerline-width","",QUANTAPDF_OK},
+        {"scaled-original-UserUnit","",QUANTAPDF_OK},
+        {"nonisometric-96-dpi","",QUANTAPDF_OK},
+        {"late-clip-definition","",QUANTAPDF_OK}
     };
 
     for(size_t case_index=0u;case_index<sizeof(tests)/sizeof(tests[0]);
@@ -147,7 +145,7 @@ static int check(const std::filesystem::path& assets)
             else if(case_index==9u)
                 contents=rect_clip+"q "+blue_triangle+"Q ";
             else if(case_index==10u)
-                contents=original_ops+"BT 1 Tr ET";
+                contents=original_ops+"BT /Span MP ET";
             else if(case_index==11u)
                 contents=original_ops+"10 10 m 25 40 l 40 10 l s";
             else if(case_index==12u)
@@ -204,20 +202,57 @@ static int check(const std::filesystem::path& assets)
                   bytes_count==static_cast<size_t>(stride)*
                                static_cast<size_t>(actual.h));
             actual.rgb.assign(bytes,bytes+bytes_count);
-            if(!blue_on_white(actual)){
-                std::fprintf(stderr,"native original stroke RGB rejected: "
-                    "source=%s size=%dx%d sample(17,25)=%06x\n",
-                    test.id,actual.w,actual.h,
-                    static_cast<unsigned>(pixel(actual,17,25)));
-                CHECK(false);
+            const int expected_w=case_index==16u?125:case_index==17u?134:100;
+            const int expected_h=case_index==16u?63:case_index==17u?67:50;
+            CHECK(actual.w==expected_w && actual.h==expected_h);
+            if(case_index<2u)CHECK(blue_on_white(actual));
+            opts.alpha=1;
+            quantapdf_bitmap *rgba=nullptr;
+            OK(quantapdf_render_page_with_options(page,&opts,&rgba));
+            OK(quantapdf_bitmap_data(rgba,&bytes,&bytes_count));
+            CHECK(bytes_count==static_cast<size_t>(actual.w*actual.h)*4u);
+            size_t ink=0u;
+            for(size_t i=0;i<bytes_count/4u;++i) {
+                const auto *p=bytes+4u*i;
+                if(p[3])++ink;
+                if(case_index==7u) {
+                    CHECK(p[0]==p[1] && p[0]==p[2] && p[0]==(p[3]?128:0));
+                } else {
+                    // At half coverage both complementary channels round
+                    // from 127.5 to 128. Repeated paints round at each draw.
+                    const int sum=p[3]+actual.rgb[3u*i];
+                    CHECK(p[0]==0 && p[1]==0 && p[2]==(p[3]?255:0) &&
+                          (sum==255 || (sum==256 && (p[3]==128 || case_index==11u))));
+                }
             }
+            CHECK(ink>0u);
+            if(case_index==2u || case_index==6u || case_index==12u || case_index==14u)
+                CHECK(actual.rgb!=golden.rgb);
+            if(case_index==3u || case_index==4u || case_index==5u ||
+               case_index==8u || case_index==9u || case_index==13u || case_index==18u)
+                CHECK(actual.rgb==golden.rgb);
+            opts.clip_enabled=1;
+            opts.clip={10,15,40,35};
+            quantapdf_bitmap *tile=nullptr;
+            OK(quantapdf_render_page_with_options(page,&opts,&tile));
+            const unsigned char *part=nullptr;
+            int tw=0,th=0;
+            OK(quantapdf_bitmap_dimensions(tile,&tw,&th,&stride,&channels));
+            OK(quantapdf_bitmap_data(tile,&part,&bytes_count));
+            const int left=case_index==17u?13:10,top=case_index==17u?20:15;
+            CHECK(tw==(case_index==17u?41:30) && th==(case_index==17u?27:20) &&
+                  channels==4 && stride==tw*4 && bytes_count==static_cast<size_t>(stride*th));
+            for(int y=0;y<th;++y)
+                CHECK(std::memcmp(part+y*stride,bytes+4*((top+y)*actual.w+left),
+                                  static_cast<size_t>(stride))==0);
+            quantapdf_drop_bitmap(tile);
+            quantapdf_drop_bitmap(rgba);
             if(retained==nullptr) {
                 retained=bitmap;
                 copy=actual.rgb;
                 golden=actual;
             } else {
-                CHECK(golden.w==actual.w && golden.h==actual.h &&
-                      golden.rgb==actual.rgb);
+                if(case_index==1u)CHECK(golden.rgb==actual.rgb);
                 quantapdf_drop_bitmap(bitmap);
             }
             ++accepted;
@@ -240,9 +275,7 @@ static int check(const std::filesystem::path& assets)
     CHECK(still!=nullptr && size==copy.size() &&
           std::memcmp(still,copy.data(),size)==0);
     quantapdf_drop_bitmap(retained);
-    CHECK(accepted==2u && refused==17u);
-    std::printf("Original public V10 clipped Stroke: 2 100x50 blue on white "
-                "positives, 17 exact atomic source/C11 refusals\n");
+    CHECK(accepted==18u && refused==1u);
     return EXIT_SUCCESS;
 }
 int main(int argc,char** argv)

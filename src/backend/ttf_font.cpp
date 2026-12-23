@@ -1,4 +1,5 @@
 #include "ttf_font.h"
+#include "glyph_names.h"
 
 #include <algorithm>
 #include <array>
@@ -73,6 +74,7 @@ bool find_table(
 bool select_cmap(
     unsigned char const* data,
     table_view cmap,
+    ttf_mapping mapping,
     size_t* out_offset,
     size_t* out_size,
     uint16_t* out_format)
@@ -93,6 +95,10 @@ bool select_cmap(
         auto const* rec = table + rec_at;
         uint16_t const platform = be16(rec);
         uint16_t const encoding = be16(rec + 2u);
+        // PDF 32000-1 §9.6.6.4 specifies (3,1) for this WinAnsi path.
+        if (mapping == ttf_mapping::pdf_winansi &&
+            (platform != 3u || encoding != 1u))
+            continue;
         size_t const relative = be32(rec + 4u);
         if (relative > cmap.size || cmap.size - relative < 4u)
             continue;
@@ -196,55 +202,124 @@ std::string extract_postscript_name(
     return fallback.empty() ? "QuantaPDFFont" : fallback;
 }
 
-uint16_t glyph_format4(
-    unsigned char const* sub,
-    size_t size,
-    uint32_t codepoint)
-{
-    if (codepoint > 0xffffu || size < 16u)
-        return 0u;
-    uint16_t const seg_count_x2 = be16(sub + 6u);
-    if ((seg_count_x2 & 1u) != 0u)
-        return 0u;
-    uint16_t const seg_count = seg_count_x2 / 2u;
-    size_t const end_at = 14u;
-    size_t const start_at = end_at + seg_count_x2 + 2u;
-    size_t const delta_at = start_at + seg_count_x2;
-    size_t const range_at = delta_at + seg_count_x2;
-    if (range_at > size || seg_count_x2 > size - range_at)
-        return 0u;
+// The four parallel arrays borrow one bounded format 4 subtable.
+struct format4_view {
+    unsigned char const* data;
+    size_t size;
+    size_t count = 0u;
 
-    for (uint16_t i = 0u; i < seg_count; ++i) {
-        uint16_t const end = be16(sub + end_at + static_cast<size_t>(i) * 2u);
-        if (codepoint > end)
-            continue;
-        uint16_t const start =
-            be16(sub + start_at + static_cast<size_t>(i) * 2u);
-        if (codepoint < start)
-            return 0u;
-        int16_t const delta =
-            bes16(sub + delta_at + static_cast<size_t>(i) * 2u);
-        uint16_t const range =
-            be16(sub + range_at + static_cast<size_t>(i) * 2u);
-        if (range == 0u) {
-            return static_cast<uint16_t>(
-                (codepoint + static_cast<uint16_t>(delta)) & 0xffffu);
+    format4_view(unsigned char const* sub, size_t length): data(sub), size(length)
+    {
+        if (size < 16u) return;
+        auto const twice = be16(data + 6u);
+        if (twice % 2u == 0u && twice <= (size - 16u) / 4u)
+            count = twice / 2u;
+    }
+    uint16_t end(size_t i) const { return be16(data + 14u + 2u*i); }
+    uint16_t start(size_t i) const { return be16(data + 16u + 2u*(count+i)); }
+    size_t range_position(size_t i) const { return 16u + 2u*(3u*count+i); }
+    bool valid_range(size_t i) const
+    {
+        size_t const pos = range_position(i);
+        auto const range = be16(data + pos);
+        if (!range) return true;
+        return range % 2u == 0u && pos + range >= 16u + 8u*count &&
+               pos + range + 2u*(end(i)-start(i)+1u) <= size;
+    }
+    // Ordered disjoint segments bound validation to one BMP pass, or
+    // 256 entries for a symbol font. A bad reference is never a cmap miss.
+    quantapdf_status validate(uint16_t glyph_count, uint16_t* symbol_prefix) const
+    {
+        if (!count || start(count-1u) != 0xffffu || end(count-1u) != 0xffffu ||
+            !valid_range(count-1u)) return QUANTAPDF_ERROR_FORMAT;
+        if (symbol_prefix) *symbol_prefix = start(0u) & 0xff00u;
+        for (size_t i=0u; i+1u<count; ++i) {
+            auto const first=start(i), last=end(i);
+            if (last < first || last == 0xffffu || (i && first <= end(i-1u)) || !valid_range(i))
+                return QUANTAPDF_ERROR_FORMAT;
+            if (symbol_prefix && (first < *symbol_prefix || last >= *symbol_prefix + 256u))
+                return QUANTAPDF_ERROR_UNSUPPORTED;
+            for (unsigned code=first; code<=last; ++code)
+                if (glyph(i,code) >= glyph_count) return QUANTAPDF_ERROR_FORMAT;
         }
-        size_t const range_pos =
-            range_at + static_cast<size_t>(i) * 2u;
-        size_t const glyph_pos =
-            range_pos + range +
-            static_cast<size_t>(codepoint - start) * 2u;
-        if (glyph_pos > size || size - glyph_pos < 2u)
-            return 0u;
-        uint16_t glyph = be16(sub + glyph_pos);
-        if (glyph == 0u)
-            return 0u;
-        glyph = static_cast<uint16_t>(
-            (glyph + static_cast<uint16_t>(delta)) & 0xffffu);
-        return glyph;
+        return QUANTAPDF_OK;
+    }
+    uint16_t glyph(size_t i, uint32_t code) const
+    {
+        auto const delta = be16(data + 16u + 2u*(2u*count+i));
+        size_t const pos = range_position(i);
+        auto const range = be16(data + pos);
+        if (range == 0u) return static_cast<uint16_t>(code + delta);
+        size_t const at = pos + range + 2u*(code - start(i));
+        if (at + 2u > size) return 0u;
+        auto const id = be16(data + at);
+        return id == 0u ? 0u : static_cast<uint16_t>(id + delta);
+    }
+};
+
+uint16_t glyph_format4(unsigned char const* sub, size_t size, uint32_t codepoint)
+{
+    format4_view const view(sub, size);
+    for (size_t i = 0u; i < view.count; ++i) {
+        if (codepoint <= view.end(i))
+            return codepoint < view.start(i) ? 0u : view.glyph(i, codepoint);
     }
     return 0u;
+}
+
+// PDF 32000-1 §9.6.6.4 selects (3,0) by presence. Only its absence
+// permits (1,0). A damaged preferred subtable must fail the whole read.
+quantapdf_status select_symbol_cmap(ttf_font_face& face, table_view cmap)
+{
+    auto const* table = face.data + cmap.offset;
+    if (cmap.size < 4u || be16(table) != 0u) return QUANTAPDF_ERROR_FORMAT;
+    size_t const count = be16(table + 2u);
+    if (count > (cmap.size - 4u) / 8u) return QUANTAPDF_ERROR_FORMAT;
+    unsigned char const *windows = nullptr, *mac = nullptr;
+    for (size_t i = 0u; i < count; ++i) {
+        auto const* rec = table + 4u + 8u*i;
+        auto const platform = be16(rec);
+        if ((platform != 3u && platform != 1u) || be16(rec + 2u) != 0u) continue;
+        auto& slot = platform == 3u ? windows : mac;
+        if (slot) return QUANTAPDF_ERROR_FORMAT;
+        slot = rec;
+    }
+    if (!windows && !mac) return QUANTAPDF_ERROR_UNSUPPORTED;
+    size_t const at = be32((windows ? windows : mac) + 4u);
+    if (at < 4u + 8u*count || at > cmap.size - 4u) return QUANTAPDF_ERROR_FORMAT;
+    auto const* sub = table + at;
+    auto const format = be16(sub);
+    if (format != 0u && format != 4u && format != 6u) return QUANTAPDF_ERROR_UNSUPPORTED;
+    size_t const length = be16(sub + 2u);
+    if (length > cmap.size - at) return QUANTAPDF_ERROR_FORMAT;
+
+    // One high byte applies to the entire font. Non-overlapping ranges
+    // therefore bound validation to 256 glyph IDs, even with many segments.
+    uint16_t prefix = 0u;
+    if (format == 0u) {
+        if (length != 262u) return QUANTAPDF_ERROR_FORMAT;
+        for (size_t i = 0u; i < 256u; ++i)
+            if (sub[6u + i] >= face.num_glyphs) return QUANTAPDF_ERROR_FORMAT;
+    } else if (format == 6u) {
+        if (length < 10u) return QUANTAPDF_ERROR_FORMAT;
+        unsigned const first = be16(sub + 6u), entries = be16(sub + 8u);
+        if (!entries || length != 10u + 2u*entries || first + entries > 65536u)
+            return QUANTAPDF_ERROR_FORMAT;
+        prefix = first & 0xff00u;
+        if (first + entries > prefix + 256u) return QUANTAPDF_ERROR_UNSUPPORTED;
+        for (size_t i = 0u; i < entries; ++i)
+            if (be16(sub + 10u + 2u*i) >= face.num_glyphs) return QUANTAPDF_ERROR_FORMAT;
+    } else {
+        const auto status = format4_view(sub, length).validate(face.num_glyphs, &prefix);
+        if (status != QUANTAPDF_OK) return status;
+    }
+    if (prefix && (!windows || (prefix != 0xf000u && prefix != 0xf100u && prefix != 0xf200u)))
+        return QUANTAPDF_ERROR_UNSUPPORTED;
+    face.cmap_format = format;
+    face.cmap_offset = cmap.offset + at;
+    face.cmap_size = length;
+    face.symbol_prefix = prefix;
+    return QUANTAPDF_OK;
 }
 
 uint16_t glyph_format12(
@@ -355,52 +430,47 @@ bool read_table_directory(
     return true;
 }
 
-bool read_loca_offsets(
-    ttf_font_face const& face,
-    std::map<std::string, table_view> const& tables,
-    std::vector<uint32_t>* out)
+bool validate_glyph_index(
+    int16_t format, size_t count,
+    std::span<const unsigned char> loca, std::span<const unsigned char> glyf,
+    ttf_glyph_index* out)
 {
-    auto const head_it = tables.find("head");
-    auto const loca_it = tables.find("loca");
-    auto const glyf_it = tables.find("glyf");
-    if (head_it == tables.end() || loca_it == tables.end() ||
-        glyf_it == tables.end() || head_it->second.size < 54u)
+    if (format != 0 && format != 1)
         return false;
-    int16_t const format =
-        bes16(face.data + head_it->second.offset + 50u);
-    size_t const count = static_cast<size_t>(face.num_glyphs) + 1u;
-    out->assign(count, 0u);
-    if (format == 0) {
-        if (loca_it->second.size < count * 2u)
-            return false;
-        for (size_t i = 0u; i < count; ++i)
-            (*out)[i] =
-                static_cast<uint32_t>(
-                    be16(face.data + loca_it->second.offset + i * 2u)) *
-                2u;
-    } else if (format == 1) {
-        if (loca_it->second.size < count * 4u)
-            return false;
-        for (size_t i = 0u; i < count; ++i)
-            (*out)[i] =
-                be32(face.data + loca_it->second.offset + i * 4u);
-    } else {
+    ttf_glyph_index const index{loca.data(),glyf.data(),format == 0 ? 2u : 4u};
+    if (loca.size() < count * index.stride)
         return false;
-    }
+    // Validate the entire table, including unused glyphs and the sentinel.
     uint32_t previous = 0u;
-    for (uint32_t offset: *out) {
-        if (offset < previous ||
-            offset > glyf_it->second.size)
+    for (size_t i = 0u; i < count; ++i) {
+        uint32_t const offset = index.offset(i);
+        if (offset < previous || offset > glyf.size())
             return false;
         previous = offset;
     }
+    *out = index;
     return true;
+}
+
+bool read_glyph_index(
+    ttf_font_face const& face,
+    std::map<std::string, table_view> const& tables,
+    ttf_glyph_index* out)
+{
+    auto const head = tables.find("head");
+    auto const loca = tables.find("loca");
+    auto const glyf = tables.find("glyf");
+    if (head == tables.end() || loca == tables.end() ||
+        glyf == tables.end() || head->second.size < 54u)
+        return false;
+    return validate_glyph_index(bes16(face.data + head->second.offset + 50u),
+        face.num_glyphs + 1u, {face.data + loca->second.offset, loca->second.size},
+        {face.data + glyf->second.offset, glyf->second.size}, out);
 }
 
 quantapdf_status collect_subset_glyph(
     ttf_font_face const& face,
-    table_view glyf,
-    std::vector<uint32_t> const& loca,
+    ttf_glyph_index const& index,
     uint16_t glyph,
     size_t depth,
     std::vector<unsigned char>* state,
@@ -417,13 +487,8 @@ quantapdf_status collect_subset_glyph(
 
     (*state)[glyph] = 1u;
     (*included)[glyph] = 1u;
-    uint32_t const start = loca[glyph];
-    uint32_t const end = loca[static_cast<size_t>(glyph) + 1u];
-    if (end < start || end > glyf.size) {
-        (*state)[glyph] = 0u;
-        return QUANTAPDF_ERROR_FORMAT;
-    }
-    size_t const length = static_cast<size_t>(end - start);
+    auto const program = index.glyph(glyph);
+    size_t const length = program.size();
     if (length == 0u) {
         (*state)[glyph] = 2u;
         return QUANTAPDF_OK;
@@ -433,7 +498,7 @@ quantapdf_status collect_subset_glyph(
         return QUANTAPDF_ERROR_FORMAT;
     }
 
-    auto const* bytes = face.data + glyf.offset + start;
+    auto const* bytes = program.data();
     int16_t const contours = bes16(bytes);
     if (contours < 0) {
         constexpr uint16_t arg_words = 0x0001u;
@@ -454,8 +519,7 @@ quantapdf_status collect_subset_glyph(
             at += 4u;
             quantapdf_status const status = collect_subset_glyph(
                 face,
-                glyf,
-                loca,
+                index,
                 component,
                 depth + 1u,
                 state,
@@ -688,16 +752,15 @@ quantapdf_status build_subset_sfnt(
         glyf_it == source_tables.end())
         return QUANTAPDF_ERROR_UNSUPPORTED;
 
-    std::vector<uint32_t> source_loca;
-    if (!read_loca_offsets(face, source_tables, &source_loca))
+    ttf_glyph_index index;
+    if (!read_glyph_index(face, source_tables, &index))
         return QUANTAPDF_ERROR_FORMAT;
 
     std::vector<unsigned char> state(face.num_glyphs, 0u);
     std::vector<unsigned char> included(face.num_glyphs, 0u);
     quantapdf_status status = collect_subset_glyph(
         face,
-        glyf_it->second,
-        source_loca,
+        index,
         0u,
         0u,
         &state,
@@ -709,8 +772,7 @@ quantapdf_status build_subset_sfnt(
             return QUANTAPDF_ERROR_FORMAT;
         status = collect_subset_glyph(
             face,
-            glyf_it->second,
-            source_loca,
+            index,
             entry.first,
             0u,
             &state,
@@ -736,13 +798,8 @@ quantapdf_status build_subset_sfnt(
         loca[glyph] = static_cast<uint32_t>(glyf.size());
         if (included[glyph] == 0u)
             continue;
-        uint32_t const start = source_loca[glyph];
-        uint32_t const end = source_loca[glyph + 1u];
-        if (end < start || end > glyf_it->second.size)
-            return QUANTAPDF_ERROR_FORMAT;
-        auto const* begin =
-            face.data + glyf_it->second.offset + start;
-        glyf.insert(glyf.end(), begin, begin + (end - start));
+        auto const program = index.glyph(glyph);
+        glyf.insert(glyf.end(), program.begin(), program.end());
         pad4(glyf);
         if (glyf.size() > std::numeric_limits<uint32_t>::max())
             return QUANTAPDF_ERROR_UNSUPPORTED;
@@ -902,20 +959,20 @@ quantapdf_status build_subset_sfnt(
 
 } // namespace
 
-quantapdf_status ttf_font_face::parse(unsigned char const* bytes,
-    size_t byte_count,ttf_font_face* out)
-{ return parse_program(bytes,byte_count,out,true); }
-
-quantapdf_status ttf_font_face::parse_cid(unsigned char const* bytes,
-    size_t byte_count,ttf_font_face* out)
+uint32_t ttf_glyph_index::offset(size_t i) const
 {
-    const auto status=parse_program(bytes,byte_count,out,false);
-    return status==QUANTAPDF_OK && out->outline_kind!=sfnt_outline_kind::true_type?
-        QUANTAPDF_ERROR_UNSUPPORTED:status;
+    auto const* entry = loca + i * stride;
+    return stride == 2u ? 2u * be16(entry) : be32(entry);
 }
 
-quantapdf_status ttf_font_face::parse_program(unsigned char const* bytes,
-    size_t byte_count,ttf_font_face* out,bool require_unicode_cmap)
+std::span<unsigned char const> ttf_glyph_index::glyph(size_t gid) const
+{
+    uint32_t const start = offset(gid);
+    return {glyf + start, offset(gid + 1u) - start};
+}
+
+quantapdf_status ttf_font_face::parse(unsigned char const* bytes,
+    size_t byte_count,ttf_font_face* out,ttf_mapping mapping)
 {
     if (bytes == nullptr || out == nullptr || byte_count < 12u)
         return QUANTAPDF_ERROR_FORMAT;
@@ -923,8 +980,9 @@ quantapdf_status ttf_font_face::parse_program(unsigned char const* bytes,
     bool const true_type_sfnt =
         sfnt == 0x00010000u || sfnt == 0x74727565u;
     bool const open_type_sfnt = sfnt == 0x4f54544fu;
-    if (!true_type_sfnt && !open_type_sfnt)
+    if (!true_type_sfnt && (!open_type_sfnt || mapping != ttf_mapping::unicode))
         return QUANTAPDF_ERROR_UNSUPPORTED;
+    const bool require_cmap = mapping != ttf_mapping::pdf_cid;
 
     table_view head;
     table_view hhea;
@@ -953,7 +1011,7 @@ quantapdf_status ttf_font_face::parse_program(unsigned char const* bytes,
         return QUANTAPDF_ERROR_FORMAT;
     if (!head.found || head.size < 54u ||
         !hhea.found || hhea.size < 36u ||
-        !hmtx.found || (require_unicode_cmap && !cmap.found) ||
+        !hmtx.found || (require_cmap && !cmap.found) ||
         !maxp.found || maxp.size < 6u)
         return QUANTAPDF_ERROR_UNSUPPORTED;
 
@@ -1009,10 +1067,18 @@ quantapdf_status ttf_font_face::parse_program(unsigned char const* bytes,
     result.hmtx_offset = hmtx.offset;
     result.hmtx_size = hmtx.size;
 
-    if (require_unicode_cmap && !select_cmap(
-            bytes, cmap, &result.cmap_offset, &result.cmap_size,
+    if (mapping == ttf_mapping::pdf_symbolic) {
+        auto const status = select_symbol_cmap(result, cmap);
+        if (status != QUANTAPDF_OK) return status;
+    } else if (require_cmap && !select_cmap(
+            bytes, cmap, mapping, &result.cmap_offset, &result.cmap_size,
             &result.cmap_format))
         return QUANTAPDF_ERROR_UNSUPPORTED;
+    if (mapping == ttf_mapping::pdf_winansi) {
+        const format4_view view(bytes + result.cmap_offset, result.cmap_size);
+        const auto status = view.validate(result.num_glyphs, nullptr);
+        if (status != QUANTAPDF_OK) return status;
+    }
 
     result.bbox[0] = bes16(bytes + head.offset + 36u);
     result.bbox[1] = bes16(bytes + head.offset + 38u);
@@ -1048,6 +1114,7 @@ quantapdf_status ttf_font_face::parse_program(unsigned char const* bytes,
         ? static_cast<double>(cap_height) * 1000.0 / result.units_per_em
         : result.ascent * 0.7;
 
+    if (post.found) result.post_table = {bytes + post.offset, post.size};
     if (post.found && post.size >= 12u) {
         result.italic_angle =
             static_cast<double>(bes32(bytes + post.offset + 4u)) / 65536.0;
@@ -1064,15 +1131,93 @@ quantapdf_status ttf_font_face::parse_program(unsigned char const* bytes,
     return QUANTAPDF_OK;
 }
 
+quantapdf_status ttf_font_face::from_outline_tables(
+    std::span<const unsigned char> head, std::span<const unsigned char> maxp,
+    std::span<const unsigned char> cmap, std::span<const unsigned char> loca,
+    std::span<const unsigned char> glyf, ttf_font_face* out)
+{
+    if(head.size()<54u || maxp.size()<6u)return QUANTAPDF_ERROR_FORMAT;
+    ttf_font_face result;
+    result.units_per_em=be16(head.data()+18u);
+    result.num_glyphs=be16(maxp.data()+4u);
+    if(result.units_per_em<16u || result.units_per_em>16384u || !result.num_glyphs ||
+       !validate_glyph_index(bes16(head.data()+50u),result.num_glyphs+1u,loca,glyf,&result.index))
+        return QUANTAPDF_ERROR_FORMAT;
+    result.data=cmap.data();
+    result.size=cmap.size();
+    if(!select_cmap(result.data,{0u,cmap.size(),true},ttf_mapping::unicode,
+                    &result.cmap_offset,&result.cmap_size,&result.cmap_format))
+        return QUANTAPDF_ERROR_UNSUPPORTED;
+    *out=std::move(result);
+    return QUANTAPDF_OK;
+}
+
 uint16_t ttf_font_face::glyph_for(uint32_t codepoint) const
 {
-    if (cmap_offset > size || cmap_size > size - cmap_offset)
+    if (!cmap_size || cmap_offset > size || cmap_size > size - cmap_offset)
         return 0u;
     auto const* sub = data + cmap_offset;
-    uint16_t glyph = cmap_format == 12u
-        ? glyph_format12(sub, cmap_size, codepoint)
-        : glyph_format4(sub, cmap_size, codepoint);
+    uint16_t glyph = 0u;
+    codepoint |= symbol_prefix;
+    if (cmap_format == 0u) {
+        if (codepoint <= 255u) glyph = sub[6u + codepoint];
+    } else if (cmap_format == 6u) {
+        uint32_t const first = be16(sub + 6u);
+        if (codepoint >= first && codepoint - first < be16(sub + 8u))
+            glyph = be16(sub + 10u + 2u*(codepoint - first));
+    } else if (cmap_format == 4u) {
+        glyph = glyph_format4(sub, cmap_size, codepoint);
+    } else {
+        glyph = glyph_format12(sub, cmap_size, codepoint);
+    }
     return glyph < num_glyphs ? glyph : 0u;
+}
+
+quantapdf_status ttf_font_face::post_glyphs(std::map<std::string_view,uint16_t>& wanted) const
+{
+    if (post_table.empty()) return QUANTAPDF_ERROR_UNSUPPORTED;
+    if (post_table.size() < 32u) return QUANTAPDF_ERROR_FORMAT;
+    auto const* table = post_table.data();
+    uint32_t const version = be32(table);
+    bool const standard = version == 0x00010000u;
+    size_t const standard_count = standard_post_names.size();
+    // A v2 font may reuse or reorder Pascal strings. Hold only views for
+    // this pass, bounded by the 16-bit name indices in the font program.
+    std::vector<std::string_view> custom;
+    if (standard) {
+        if (num_glyphs != standard_count) return QUANTAPDF_ERROR_FORMAT;
+    } else if (version == 0x00020000u) {
+        size_t pos = 34u + 2u*num_glyphs;
+        if (pos > post_table.size() || be16(table + 32u) != num_glyphs)
+            return QUANTAPDF_ERROR_FORMAT;
+        size_t highest = 0u;
+        for (size_t i=0u; i<num_glyphs; ++i)
+            highest = std::max<size_t>(highest, be16(table + 34u + 2u*i));
+        if (highest >= standard_count) {
+            size_t const count = highest - standard_count + 1u;
+            if (count > post_table.size() - pos) return QUANTAPDF_ERROR_FORMAT;
+            custom.reserve(count);
+            for (size_t i=0u; i<count; ++i) {
+                if (pos == post_table.size()) return QUANTAPDF_ERROR_FORMAT;
+                size_t const length = table[pos++];
+                if (length > post_table.size() - pos) return QUANTAPDF_ERROR_FORMAT;
+                custom.emplace_back(reinterpret_cast<char const*>(table + pos), length);
+                pos += length;
+            }
+        }
+    } else return QUANTAPDF_ERROR_UNSUPPORTED;
+
+    // O(G log W) for G glyphs and at most W=256 requested byte names.
+    for (uint16_t gid=1u; gid<num_glyphs; ++gid) {
+        size_t const id = standard ? gid : be16(table + 34u + 2u*gid);
+        if (id == 0u) continue;
+        auto const name = id < standard_count ? standard_post_names[id] : custom[id-standard_count];
+        if (auto it=wanted.find(name); it!=wanted.end()) {
+            if (it->second != 0u) return QUANTAPDF_ERROR_FORMAT;
+            it->second = gid;
+        }
+    }
+    return QUANTAPDF_OK;
 }
 
 int ttf_font_face::width_for(uint16_t glyph) const
@@ -1096,8 +1241,8 @@ namespace {
 struct outline_failure { quantapdf_status status; };
 void outline_require(bool ok,quantapdf_status status=QUANTAPDF_ERROR_FORMAT)
 { if(!ok)throw outline_failure{status}; }
-void decode_outline(ttf_font_face const& face,table_view glyf,
-    std::vector<uint32_t> const& offsets,uint16_t glyph,unsigned depth,
+void decode_outline(ttf_font_face const& face,ttf_glyph_index const& index,
+    uint16_t glyph,unsigned depth,
     std::vector<uint16_t>& active,size_t& points,size_t& visits,size_t cap,
     std::array<double,6> const& matrix,std::vector<ttf_outline_contour>& out)
 {
@@ -1105,10 +1250,11 @@ void decode_outline(ttf_font_face const& face,table_view glyf,
     outline_require(glyph<face.num_glyphs);
     outline_require(depth<16u && active.size()<16u,QUANTAPDF_ERROR_UNSUPPORTED);
     outline_require(std::find(active.begin(),active.end(),glyph)==active.end());
-    const size_t begin=offsets[glyph],end=offsets[static_cast<size_t>(glyph)+1u];
-    if(begin==end)return;
-    outline_require(end>=begin && end<=glyf.size && end-begin>=10u);
-    auto b=face.data+glyf.offset+begin;const size_t size=end-begin;
+    const auto program=index.glyph(glyph);
+    if(program.empty())return;
+    const size_t size=program.size();
+    outline_require(size>=10u);
+    auto b=program.data();
     size_t at=10u;
     auto byte=[&]() {outline_require(at<size);return b[at++];};
     auto word=[&]() {outline_require(at<=size && size-at>=2u);
@@ -1147,6 +1293,7 @@ void decode_outline(ttf_font_face const& face,table_view glyf,
         size_t first=0u;
         for(uint16_t last:ends) {
             ttf_outline_contour contour;
+            contour.reserve(static_cast<size_t>(last)+1u-first);
             for(size_t i=first;i<=last;++i) {
                 const double x=matrix[0]*xs[i]+matrix[2]*ys[i]+matrix[4];
                 const double y=matrix[1]*xs[i]+matrix[3]*ys[i]+matrix[5];
@@ -1187,7 +1334,7 @@ void decode_outline(ttf_font_face const& face,table_view glyf,
                 matrix[0]*local[2]+matrix[2]*local[3],matrix[1]*local[2]+matrix[3]*local[3],
                 matrix[0]*local[4]+matrix[2]*local[5]+matrix[4],
                 matrix[1]*local[4]+matrix[3]*local[5]+matrix[5]};
-            decode_outline(face,glyf,offsets,component,depth+1u,active,points,visits,cap,m,out);
+            decode_outline(face,index,component,depth+1u,active,points,visits,cap,m,out);
             instructions=instructions || (flags&0x100u)!=0u;
         } while((flags&32u)!=0u);
         if(instructions) {const size_t n=word();outline_require(n<=size-at);at+=n;}
@@ -1196,21 +1343,22 @@ void decode_outline(ttf_font_face const& face,table_view glyf,
 }
 }
 quantapdf_status ttf_font_face::outline_for(uint16_t glyph,
-    std::vector<ttf_outline_contour> *out,size_t max_points) const
+    std::vector<ttf_outline_contour> *out,size_t max_points)
 {
     if(out==nullptr)return QUANTAPDF_ERROR_ARGUMENT;
     out->clear();
     if(outline_kind!=sfnt_outline_kind::true_type || max_points==0u || max_points>8192u)
         return QUANTAPDF_ERROR_UNSUPPORTED;
     try {
-        std::map<std::string,table_view> tables;
-        if(!read_table_directory(data,size,&tables))return QUANTAPDF_ERROR_FORMAT;
-        if(tables.count("fvar") || tables.count("gvar"))return QUANTAPDF_ERROR_UNSUPPORTED;
-        std::vector<uint32_t> offsets;
-        if(!read_loca_offsets(*this,tables,&offsets))return QUANTAPDF_ERROR_FORMAT;
+        if(!index.loca) {
+            std::map<std::string,table_view> tables;
+            if(!read_table_directory(data,size,&tables))return QUANTAPDF_ERROR_FORMAT;
+            if(tables.count("fvar") || tables.count("gvar"))return QUANTAPDF_ERROR_UNSUPPORTED;
+            if(!read_glyph_index(*this,tables,&index))return QUANTAPDF_ERROR_FORMAT;
+        }
         std::vector<uint16_t> active;size_t points=0u,visits=0u;
         std::vector<ttf_outline_contour> result;
-        decode_outline(*this,tables.at("glyf"),offsets,glyph,0u,active,points,visits,max_points,
+        decode_outline(*this,index,glyph,0u,active,points,visits,max_points,
             std::array<double,6>{1,0,0,1,0,0},result);
         *out=std::move(result);return QUANTAPDF_OK;
     } catch(outline_failure const& e) {return e.status;}

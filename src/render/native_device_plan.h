@@ -12,13 +12,20 @@
  * It never paints, selects providers, decodes or changes the public ABI. */
 #define QUANTAPDF_NATIVE_DEVICE_FIT_V1 1u
 #define QUANTAPDF_NATIVE_DEVICE_PHYSICAL_V1 2u
-#define QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS ((size_t)1000000u)
+/* Keep device coordinates in the raster's existing envelope. A packed
+ * scene output may occupy up to 16 MiB of RGBA, independently of that axis. */
+#define QUANTAPDF_NATIVE_DEVICE_MAX_AXIS ((size_t)1000000u)
+#define QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS ((size_t)4194304u)
 
 /* A completed plan owns every value. There are no Graph, source, IR or
  * provider pointers and no cleanup. Consumers must not edit its fields.
  * All affine arrays use x'=a*x+c*y+e, y'=b*x+d*y+f. */
 typedef struct quantapdf_native_device_plan {
     size_t width, height, stride, size;
+    /* Output pixel (0,0) is at this signed offset in the full page grid.
+     * A region never changes page transforms or the physical sample phase. */
+    int origin_x, origin_y;
+    size_t page_width, page_height;
     /* Exact counts of visible 4x4 sample columns/rows, before any floating
      * conversion. Fractional fringes use these counts in every Scene draw. */
     size_t sample_width, sample_height;
@@ -59,6 +66,12 @@ quantapdf_status quantapdf_native_device_plan_create_physical(
     int rotation, float dpi, size_t max_pixels,
     quantapdf_native_device_plan *out);
 
+/* Source has already resolved the displayed canvas. An optional region in
+ * displayed points selects enclosing pixels before the caller's quarter turn. */
+quantapdf_status quantapdf_native_device_plan_create_scene(
+    const char *canvas, float dpi, const quantapdf_rect *region, size_t max_pixels,
+    quantapdf_native_device_plan *out);
+
 #ifdef __cplusplus
 }
 #endif
@@ -79,16 +92,19 @@ static inline int quantapdf_native_device_plan_matches_page_mode(
          mode != QUANTAPDF_NATIVE_DEVICE_PHYSICAL_V1) ||
         !isfinite(p->dpi) || p->dpi <= 0.0f ||
         max_pixels == 0u || p->width == 0u || p->height == 0u ||
-        p->width > QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS ||
-        p->height > QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS ||
+        p->width > QUANTAPDF_NATIVE_DEVICE_MAX_AXIS ||
+        p->height > QUANTAPDF_NATIVE_DEVICE_MAX_AXIS ||
         p->width > QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS / p->height ||
         p->width > max_pixels / p->height ||
         p->width > SIZE_MAX / 4u ||
         p->height > SIZE_MAX / (p->width * 4u) ||
         p->stride != p->width * 4u ||
         p->size != p->stride * p->height ||
-        p->sample_width > p->width * 4u ||
-        p->sample_height > p->height * 4u ||
+        p->page_width == 0u || p->page_height == 0u ||
+        p->page_width > QUANTAPDF_NATIVE_DEVICE_MAX_AXIS ||
+        p->page_height > QUANTAPDF_NATIVE_DEVICE_MAX_AXIS ||
+        p->sample_width > p->page_width * 4u ||
+        p->sample_height > p->page_height * 4u ||
         !isfinite(p->width_points) || !isfinite(p->height_points) ||
         p->width_points <= 0.0 || p->height_points <= 0.0 ||
         p->width_points > 65536.0 || p->height_points > 65536.0 ||

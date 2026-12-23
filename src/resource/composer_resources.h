@@ -71,7 +71,9 @@ typedef struct quantapdf_composer_soft_mask_state {
 typedef enum quantapdf_composer_clip_kind_internal {
     QUANTAPDF_COMPOSER_CLIP_PATH_INTERNAL = 1,
     QUANTAPDF_COMPOSER_CLIP_INTERSECTION_INTERNAL = 2,
-    QUANTAPDF_COMPOSER_CLIP_MASK_GROUP_INTERNAL = 3
+    QUANTAPDF_COMPOSER_CLIP_MASK_GROUP_INTERNAL = 3,
+    /* Source BT/ET compound outlines use the glyph scan converter. */
+    QUANTAPDF_COMPOSER_CLIP_TEXT_INTERNAL = 4
 } quantapdf_composer_clip_kind_internal;
 
 typedef struct quantapdf_mask_transfer {
@@ -109,6 +111,12 @@ typedef struct quantapdf_composer_clip_state {
     size_t transfer_data_bytes;
     int knockout;
 } quantapdf_composer_clip_state;
+
+static inline int quantapdf_clip_is_leaf(const quantapdf_composer_clip_state *clip)
+{
+    return clip->kind == QUANTAPDF_COMPOSER_CLIP_PATH_INTERNAL ||
+        clip->kind == QUANTAPDF_COMPOSER_CLIP_TEXT_INTERNAL;
+}
 
 typedef enum quantapdf_composer_paint_kind_internal {
     QUANTAPDF_COMPOSER_PAINT_LINEAR_GRADIENT_INTERNAL = 1,

@@ -245,11 +245,89 @@ static int fractional_curves()
     return EXIT_SUCCESS;
 }
 
+static int stroke_curves()
+{
+    const std::string curve="4 5 m 4 18 20 18 20 5 c 20 4 l 4 4 l h ";
+    const std::string red="1 0 0 rg ";
+    const std::pair<std::string,std::string> paths[]={
+        {red+curve+"B",red+curve+"f "+curve+"S"},
+        {"4 5 m 4 5 20 18 20 5 c S","BT ET 4 5 m 20 18 20 5 v S"},
+        {"4 5 m 4 18 20 5 20 5 c S","4 5 m 4 18 20 5 y S"},
+        {"4 5 m 4 18 20 18 20 5 c S","20 5 m 20 18 4 18 4 5 c S"}
+    };
+    for(const auto& pair:paths)for(int dpi:{72,96}) {
+        std::vector<unsigned char> actual,reference;
+        CHECK(rendered_rgb(original(pair.first,false,4,0),4,0,dpi,actual)==EXIT_SUCCESS);
+        CHECK(rendered_rgb(original(pair.second,false,4,0),4,0,dpi,reference)==EXIT_SUCCESS);
+        CHECK(actual==reference);
+        bool ink=false;
+        for(unsigned char channel:actual)ink|=channel!=255u;
+        CHECK(ink);
+    }
+    return EXIT_SUCCESS;
+}
+
+/* This cubic has derivative 12(1-t^2,2t) and arc length 12t+4t^3.
+ * The independently authored solid pieces below cut it at t=1/4,1/2,3/4.
+ * The scaled example also forces a non-dyadic cut at t=1/3. */
+static int dashed_curves()
+{
+    const std::string whole="2 4 m 6 4 10 8 10 16 c ";
+    const std::string left="2 4 m 4 4 6 5 7.5 7 c ";
+    const std::string right="7.5 7 m 9 9 10 12 10 16 c ";
+    const std::string pen="1.5 .25 0 1 1 1 cm 1.25 w 2 J ";
+    const std::pair<std::string,std::string> paths[]={
+        {"[6.5 30] 0 d "+whole+"S",left+"S"},
+        {"1 J [9.5 6.5] 9.5 d "+whole+"S","1 J "+right+"S"},
+        {pen+"[6.5 30] 0 d "+whole+"S",pen+left+"S"},
+        {"2 J [3.0625 7.625 5.3125 30] 0 d "+whole+"S",
+         "2 J 2 4 m 3 4 4 4.25 4.9375 4.75 c 9.3125 10.75 m 9.75 12.25 10 14 10 16 c S"},
+        {"[3.5 20] 0 d 2 4 m 5.375 4 8.75 7.375 8.75 14.125 c S",
+         "2 4 m 3.125 4 4.25 4.375 5.25 5.125 c S"},
+        /* This v curve has s(t)=8((1+t^2)^(3/2)-1), s(3/4)=7.625.
+         * Reverse the solid reference to exercise both repeated controls. */
+        {"2 J [7.625 30] 0 d 2 4 m 6 4 14 12 v S",
+         "2 J 8.75 7.375 m 4.25 4 2 4 y S"},
+        {"0 w [6.5 30] 0 d "+whole+"14 4 m 18 4 22 8 22 16 c S",
+         "0 w "+left+"14 4 m 16 4 18 5 19.5 7 c S"},
+        {pen+"0 w [6.5 30] 0 d "+whole+"S",pen+"0 w "+left+"S"},
+        {pen+"0 w [30] 0 d "+whole+"S",pen+"0 w "+whole+"S"},
+        {"-1 .25 0 1 22 0 cm 0 w 1 J 1 j [18 30] 0 d "+whole+"18 16 l S",
+         "-1 .25 0 1 22 0 cm 0 w 1 J 1 j "+whole+"12 16 l S"},
+        {"2 0 0 1 0 0 cm 0 w 2 J [0 30] 0 d "+whole+"S",
+         "0 w 2 J [0 30] 0 d 4 4 m 6 4 l S"},
+        {"[8.5 20] 0 d 2 2 m 2 4 l 6 4 10 8 10 16 c S",
+         "2 2 m 2 4 l 4 4 6 5 7.5 7 c S"},
+        {"[18 20] 0 d "+whole+"18 16 l S",whole+"12 16 l S"},
+        {"2 J [16 20] 0 d "+whole+"18 16 l S","2 J "+whole+"S"},
+        {"1 J [0 16] 0 d "+whole+"S","1 J [0 16] 0 d 2 4 m 3 4 l S"},
+        {"[27 20] 0 d "+whole+"2 16 l s",whole+"2 16 l 2 13 l S"},
+        {"2 J [0 16] 9.5 d "+whole+"S","2 J [0 16] 0 d 7.5 7 m 10.5 11 l S"},
+        {"[1] 0 d 4 5 m 4 18 20 18 20 5 c S",
+         "[1 1] 2 d 4 5 m 4 11.5 8 14.75 12 14.75 c 16 14.75 20 11.5 20 5 c S"}
+    };
+    for(const auto& pair:paths)for(int dpi:{72,96}) {
+        const int quarters=dpi==72?4:5,rotation=dpi==72?0:90;
+        std::vector<unsigned char> actual,reference;
+        if(rendered_rgb(original(pair.first,false,quarters,rotation),quarters,rotation,dpi,actual)!=EXIT_SUCCESS ||
+           rendered_rgb(original(pair.second,false,quarters,rotation),quarters,rotation,dpi,reference)!=EXIT_SUCCESS ||
+           actual!=reference) {
+            std::fprintf(stderr,"Dashed curve comparison failed at %d dpi\n%s\n%s\n",
+                         dpi,pair.first.c_str(),pair.second.c_str());
+            return EXIT_FAILURE;
+        }
+        bool ink=false;
+        for(unsigned char channel:actual)ink|=channel!=255u;
+        CHECK(ink);
+    }
+    return EXIT_SUCCESS;
+}
+
 static int negative(void)
 {
     const char *const invalid[]={
-        "4 5 m 4 18 20 18 20 5 c S",
-        "4 5 m 4 18 20 18 20 5 c 20 4 l 4 4 l h B",
+        "[.001] 0 d 4 5 m 4 18 20 18 20 5 c S",
+        "4 5 m 4 18 20 18 20 5 c 20 4 l 4 4 l h 1 B",
         "4 18 20 18 20 5 c 20 4 l 4 4 l h f",
         "4 5 m c",
         "4 5 m 4 18 20 18 20 c 20 4 l 4 4 l h f",
@@ -257,8 +335,8 @@ static int negative(void)
         "4 5 m 4 18 20 18 20 5 0 c 20 4 l 4 4 l h f",
         "4 5 m 4 18 20 18 20 5 v 20 4 l 4 4 l h f",
         "4 5 m 4 18 20 18 20 5 y 20 4 l 4 4 l h f",
-        "1 0 0 rg 4 5 m 4 18 20 18 20 5 c 20 4 l 4 4 l h f BT 1 Tr ET",
-        "1 0 0 rg 4 5 m 4 18 20 18 20 5 c 20 4 l 4 4 l h f 4 5 m 4 18 20 18 20 5 c S",
+        "1 0 0 rg 4 5 m 4 18 20 18 20 5 c 20 4 l 4 4 l h f BT /Span MP ET",
+        "1 0 0 rg 4 5 m 4 18 20 18 20 5 c 20 4 l 4 4 l h f 4 5 m 4 18 20 18 20 5 c 1 S",
         "q 16 0 0 12 8 3 cm /I Do Q 4 5 m 4 18 20 18 20 5 c 20 4 l 4 4 l h f Q",
         "q 16 0 0 12 8 3 cm /Missing Do Q 1 0 0 rg 4 5 m 4 18 20 18 20 5 c 20 4 l 4 4 l h f"
     };
@@ -406,12 +484,12 @@ static int shorthand_negative(void)
         "4 5 m 20 18 20 v 20 4 l 4 4 l h f",
         "4 5 m 4 18 20 5 0 y 20 4 l 4 4 l h f",
         "4 5 m /Bad 18 20 5 v 20 4 l 4 4 l h f",
-        "4 5 m 20 18 20 5 v 20 4 l 4 4 l h S",
-        "4 5 m 4 18 20 5 y 20 4 l 4 4 l h B",
+        "4 5 m 20 18 20 5 v 20 4 l 4 4 l h 1 S",
+        "4 5 m 4 18 20 5 y 20 4 l 4 4 l h 1 B",
         "1 0 0 rg 4 5 m 20 18 20 5 v 20 4 l 4 4 l h f "
-        "4 5 m 4 18 20 5 y S",
+        "4 5 m 4 18 20 5 y 1 S",
         "q 16 0 0 12 8 3 cm /I Do Q 1 0 0 rg "
-        "4 5 m 20 18 20 5 v 20 4 l 4 4 l h f BT 1 Tr ET"
+        "4 5 m 20 18 20 5 v 20 4 l 4 4 l h f BT /Span MP ET"
     };
     for(const char *content:bad)
     for(int dpi:{72,96,144}) {
@@ -441,6 +519,8 @@ int main()
     CHECK(path_scope_positive()==EXIT_SUCCESS);
     CHECK(unpainted_clip()==EXIT_SUCCESS);
     CHECK(fractional_curves()==EXIT_SUCCESS);
+    CHECK(stroke_curves()==EXIT_SUCCESS);
+    CHECK(dashed_curves()==EXIT_SUCCESS);
     CHECK(negative()==EXIT_SUCCESS);
     CHECK(shorthand_positive()==EXIT_SUCCESS);
     CHECK(viewport_and_close_positive()==EXIT_SUCCESS);

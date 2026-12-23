@@ -3,6 +3,188 @@
 #include "native_graphics_state_fixture.h"
 #include <cmath>
 #include <iterator>
+
+static int transparent_page_cases(const std::string& filename)
+{
+    using namespace native_graphics_fixture;
+    using pixel=std::array<unsigned char,4>;
+    for(bool multiply:{false,true}) {
+        const auto sample=create_alpha_group(
+            std::string("q /Half gs 1 0 0 rg 0 0 4 2 re f ")+
+            (multiply?"/Multiply gs ":"")+
+            "0 0 1 rg 2 0 4 2 re f Q "
+            "q 2 0 0 2 6 0 cm /Own Do Q "
+            "q /Zero gs 0 g 8 0 2 2 re f Q "
+            "1 g 11 3 1 1 re f", "", alpha_form,
+            "<< /S /Alpha /TR /Identity >>",false,{},96u);
+        CHECK(write_pdf(filename,sample.bytes));
+        quantapdf_context *ctx=nullptr;
+        size_t finalized=0;
+        quantapdf_document *document=nullptr;
+        quantapdf_page *page=nullptr;
+        OK(quantapdf_context_create(&ctx));
+        ctx->test_finalizations=&finalized;
+        OK(quantapdf_open_with_context(ctx,filename.c_str(),nullptr,&document));
+        CHECK(std::remove(filename.c_str())==0);
+        OK(quantapdf_load_page(document,0,&page));
+        quantapdf_close(document);
+        quantapdf_bitmap *failed=reinterpret_cast<quantapdf_bitmap*>(uintptr_t(1));
+        const quantapdf_render_options region{72,90,1,{1,0,3,2},1};
+        const size_t before=ctx->references;
+        ctx->test_fail_allocation=1;
+        CHECK(quantapdf_render_page_with_options(page,&region,&failed)==QUANTAPDF_ERROR_NOMEM &&
+              failed==nullptr && ctx->references==before);
+        quantapdf_drop_context(ctx);
+        const int angles[]={0,90,180,270,0};
+        quantapdf_bitmap *held[std::size(angles)]{};
+        quantapdf_render_options options{};
+        options.dpi=72.0f;
+        options.alpha=1;
+        for(size_t i=0;i<std::size(angles);++i) {
+            options.rotation_degrees=static_cast<float>(angles[i]);
+            OK(quantapdf_render_page_with_options(page,&options,&held[i]));
+        }
+        quantapdf_bitmap *rgb=nullptr;
+        OK(quantapdf_render_page(page,&rgb));
+        quantapdf_drop_page(page);
+        const unsigned char *data=nullptr;
+        size_t size=0;
+        OK(quantapdf_bitmap_data(rgb,&data,&size));
+        CHECK(size==12*4*3 && data[0]==255 && data[1]==255 && data[2]==255);
+        quantapdf_drop_bitmap(rgb);
+        for(size_t i=0;i<std::size(angles);++i) {
+            int w,h,stride,n;
+            OK(quantapdf_bitmap_dimensions(held[i],&w,&h,&stride,&n));
+            OK(quantapdf_bitmap_data(held[i],&data,&size));
+            const int angle=angles[i];
+            CHECK(w==(angle%180?4:12) && h==(angle%180?12:4) &&
+                  n==4 && stride==4*w && size==12*4*4);
+            for(int y=0;y<4;++y)for(int x=0;x<12;++x) {
+                pixel expected{};
+                if(y==0 && x==11)expected={255,255,255,255};
+                if(y>=2) {
+                    // The first half-opacity paint leaves 128/255 coverage.
+                    // Blue over that red has alpha 191.5/255 before rounding.
+                    if(x<2)expected={255,0,0,128};
+                    else if(x<4)expected=multiply?pixel{85,0,85,192}:pixel{85,0,170,192};
+                    else if(x<6)expected={0,0,255,128};
+                    else if(x<8)expected={255,255,0,96};
+                }
+                const int dx=angle==90?3-y:angle==180?11-x:angle==270?y:x;
+                const int dy=angle==90?x:angle==180?3-y:angle==270?11-x:y;
+                CHECK(std::memcmp(data+dy*stride+dx*4,expected.data(),4)==0);
+            }
+            quantapdf_drop_bitmap(held[i]);
+        }
+        CHECK(finalized==1u);
+    }
+    return EXIT_SUCCESS;
+}
+
+static int region_cases(const std::string& filename)
+{
+    using namespace native_graphics_fixture;
+    const auto blended=create_alpha_group(
+        "q /Half gs 1 0 0 rg 0 0 12 4 re f /Multiply gs /Alpha gs "
+        "12 0 0 4 0 0 cm /Plain Do Q","0 0 3 2 re f");
+    const auto rotated_crop=crop_viewport_original(create_image_only_source(0),
+        "q 16 0 0 12 8 3 cm /I Do Q",-11,7,90,1);
+    const auto scaled=original_unit_source_or_physical_reference(
+        create_path_only_source(0),1,6,270,false);
+    for(const auto& original:{create_source(false),native_ttf_fixture(),
+                             native_ttf_fixture(32),blended.bytes,rotated_crop,scaled}) {
+        CHECK(write_pdf(filename,original));
+        quantapdf_document *doc=nullptr;
+        quantapdf_page *page=nullptr;
+        OK(quantapdf_open(filename.c_str(),nullptr,&doc));
+        CHECK(std::remove(filename.c_str())==0);
+        OK(quantapdf_load_page(doc,0,&page));
+        quantapdf_close(doc);
+        for(float dpi:{72.0f,96.0f,91.875f})for(int alpha:{0,1}) {
+            quantapdf_render_options options{dpi,0,0,{},alpha};
+            quantapdf_bitmap *full=nullptr;
+            OK(quantapdf_render_page_with_options(page,&options,&full));
+            const unsigned char *reference=nullptr;
+            size_t bytes;
+            int w,h,s,n;
+            OK(quantapdf_bitmap_dimensions(full,&w,&h,&s,&n));
+            OK(quantapdf_bitmap_data(full,&reference,&bytes));
+            CHECK(n==3+alpha && s==w*n && bytes==size_t(s*h));
+            // Nonzero origin crosses glyphs, path and image edges. Negative
+            // origins exercise padding and the final region lies off-page.
+            const quantapdf_rect regions[]={{13.25f,10,32,39.75f},{-2.5f,-1,8.25f,5},
+                                            {30,22,34,26},{-5,-4,-2,-1},{132,70,134,72}};
+            for(const auto& rect:regions)for(int angle:{0,90,180,270}) {
+                const int left=int(std::floor(double(rect.x0)*dpi/72));
+                const int top=int(std::floor(double(rect.y0)*dpi/72));
+                const int width=int(std::ceil(double(rect.x1)*dpi/72))-left;
+                const int height=int(std::ceil(double(rect.y1)*dpi/72))-top;
+                options.clip_enabled=1;
+                options.clip=rect;
+                options.rotation_degrees=float(angle);
+                quantapdf_bitmap *tile=nullptr;
+                OK(quantapdf_render_page_with_options(page,&options,&tile));
+                int tw,th,ts,tn;
+                const unsigned char *data=nullptr;
+                OK(quantapdf_bitmap_dimensions(tile,&tw,&th,&ts,&tn));
+                OK(quantapdf_bitmap_data(tile,&data,&bytes));
+                CHECK(tw==(angle%180?height:width) && th==(angle%180?width:height) &&
+                      tn==n && ts==tw*n && bytes==size_t(ts*th));
+                for(int y=0;y<height;++y)for(int x=0;x<width;++x) {
+                    const int dx=angle==90?height-1-y:angle==180?width-1-x:angle==270?y:x;
+                    const int dy=angle==90?x:angle==180?height-1-y:angle==270?width-1-x:y;
+                    const int sx=x+left,sy=y+top;
+                    const auto *p=data+dy*ts+dx*n;
+                    if(sx>=0 && sx<w && sy>=0 && sy<h)
+                        CHECK(std::memcmp(p,reference+sy*s+sx*n,size_t(n))==0);
+                    else
+                        for(int c=0;c<n;++c)CHECK(p[c]==(alpha?0:255));
+                }
+                quantapdf_drop_bitmap(tile);
+            }
+            quantapdf_drop_bitmap(full);
+        }
+        quantapdf_drop_page(page);
+    }
+
+    // 1280 x 960 fits the enlarged surface. At twice the resolution the
+    // whole page exceeds the budget, but an 80 x 80 region still fits.
+    CHECK(write_pdf(filename,create_path_only_source(0)));
+    quantapdf_document *doc=nullptr;
+    quantapdf_page *page=nullptr;
+    OK(quantapdf_open(filename.c_str(),nullptr,&doc));
+    CHECK(std::remove(filename.c_str())==0);
+    OK(quantapdf_load_page(doc,0,&page));
+    quantapdf_close(doc);
+    quantapdf_bitmap *tile=nullptr;
+    quantapdf_render_options options{2880,0,0,{},1};
+    OK(quantapdf_render_page_with_options(page,&options,&tile));
+    int w,h,stride,components;
+    OK(quantapdf_bitmap_dimensions(tile,&w,&h,&stride,&components));
+    CHECK(w==1280 && h==960 && stride==4*w && components==4);
+    quantapdf_drop_bitmap(tile);
+    tile=nullptr;
+    options.dpi=5760;
+    CHECK(quantapdf_render_page_with_options(page,&options,&tile)==QUANTAPDF_ERROR_UNSUPPORTED && !tile);
+    options.clip_enabled=1;
+    options.clip={0,0,32,24};
+    CHECK(quantapdf_render_page_with_options(page,&options,&tile)==QUANTAPDF_ERROR_UNSUPPORTED && !tile);
+    // Straddle the upper-left corner of the red rectangle at (4,14).
+    options.clip={3.5,13.5,4.5,14.5};
+    OK(quantapdf_render_page_with_options(page,&options,&tile));
+    quantapdf_drop_page(page);
+    const unsigned char *data=nullptr;
+    size_t bytes;
+    OK(quantapdf_bitmap_data(tile,&data,&bytes));
+    CHECK(bytes==80*80*4);
+    for(int y=0;y<80;++y)for(int x=0;x<80;++x) {
+        const auto *p=data+4*(y*80+x);
+        CHECK(p[0]==(x>=40 && y>=40?255:0) && p[1]==0 && p[2]==0 && p[3]==p[0]);
+    }
+    quantapdf_drop_bitmap(tile);
+    return EXIT_SUCCESS;
+}
+
 static int alpha_group_cases(const std::string& filename)
 {
     using namespace native_graphics_fixture;
@@ -198,6 +380,32 @@ static int alpha_group_cases(const std::string& filename)
     CHECK(actual==reference && actual!=unmasked &&
           std::any_of(actual.begin(),actual.end(),[](unsigned char v){return v!=255u;}));
 
+    // The red channel of a cyan glyph has exactly the black glyph's
+    // coverage. The green and blue channels stay white throughout.
+    for(const char *paint:{"1 0 0 0 k BT /F 4 Tf 1 1 Td <002d> Tj ET",
+            "/DeviceCMYK cs BT /F 4 Tf 1 0 0 0 scn 1 1 Td <002d> Tj ET",
+            "BT /F 4 Tf 1 0 0 0 k 0 1 1 0 K 1 1 Td <002d> Tj ET"}) {
+        const auto cyan=create_alpha_group(paint,"");
+        CHECK(render(cyan,144u,actual)==EXIT_SUCCESS);
+        CHECK(actual.size()==unmasked.size());
+        for(size_t i=0;i<actual.size();++i)CHECK(actual[i]==(i%3u==0u?unmasked[i]:255u));
+        CHECK(write_pdf(filename,cyan.bytes));
+        quantapdf_document *document=nullptr;
+        quantapdf_page *page=nullptr;
+        quantapdf_text_page *snapshot=nullptr;
+        OK(quantapdf_open(filename.c_str(),nullptr,&document));
+        CHECK(std::remove(filename.c_str())==0);
+        OK(quantapdf_load_page(document,0,&page));
+        OK(quantapdf_extract_structured_text(page,&snapshot));
+        quantapdf_drop_page(page);
+        quantapdf_close(document);
+        quantapdf_text_span_info span{};
+        span.struct_size=sizeof(span);
+        OK(quantapdf_text_get_span_info(snapshot,0u,0u,0u,&span));
+        CHECK(span.argb==UINT32_C(0xff00ffff));
+        quantapdf_drop_text_page(snapshot);
+    }
+
     const auto overlapping_glyphs=create_alpha_group(
         "/Half gs BT /F 4 Tf /StrokeOnly gs 1 1 Td [<002d> 713 <002d>] TJ "
         "1 0 0 1 1 1 Tm <002d> Tj ET","");
@@ -206,15 +414,20 @@ static int alpha_group_cases(const std::string& filename)
         const unsigned glyph_samples=((255u-unmasked[i])*16u+127u)/255u;
         CHECK(actual[i]==((32u-glyph_samples)*255u+16u)/32u);
     }
-    for(const char *shows : {"<002d> Tj /Inert gs <002d> Tj","/Inert gs <002d> Tj /Half gs <002d> Tj"}) {
-        CHECK(render(create_alpha_group(
-            std::string("/Half gs BT /F 4 Tf 1 1 Td ")+shows+" ET",""),
-            144u,actual,QUANTAPDF_ERROR_UNSUPPORTED)==EXIT_SUCCESS);
+    for(const char *last:{"/Inert gs ","/Half gs ","/Zero gs ","/Multiply gs 1 0 0 rg ",
+                          "/Screen gs 0 1 0 rg ","/Alpha gs "}) {
+        // A later coincident glyph replaces the earlier one even under
+        // zero opacity, a different blend, or a binary soft mask.
+        const std::string base=".2 .6 .8 rg 0 0 12 4 re f /Half gs 0 g BT /F 4 Tf 1 1 Td ";
+        const std::string top=std::string(last)+"<002d> Tj ET";
+        CHECK(render(create_alpha_group(base+"<002d> Tj 1 0 0 1 1 1 Tm "+top,group),144u,actual)==EXIT_SUCCESS);
+        CHECK(render(create_alpha_group(base+top,group),144u,reference)==EXIT_SUCCESS && actual==reference);
     }
 
     const auto multiple_text=create_alpha_group(
         "BT /F 4 Tf /Alpha gs 1 1 Td <002d> Tj ET",
         "0 0 2 3 re f 3 0 -1.5 3 re f*");
+    CHECK(render(clipped,144u,reference)==EXIT_SUCCESS);
     CHECK(render(multiple_text,144u,actual)==EXIT_SUCCESS && actual==reference);
     const auto partial_text=create_alpha_group(
         "BT /F 4 Tf /Alpha gs 1 1 Td <002d> Tj ET","/Half gs 0 0 3 2.5 re f");
@@ -636,10 +849,15 @@ static int alpha_group_cases(const std::string& filename)
             QUANTAPDF_ERROR_FORMAT)==EXIT_SUCCESS);
     }
 
+    for(const char *last:{"/Reset gs ","1 0 0 rg "}) {
+        const std::string prefix=".2 .6 .8 rg 0 0 12 4 re f /Multiply gs BT /F 4 Tf 1 1 Td ";
+        const auto tail=std::string(last)+"<002d> Tj ET";
+        CHECK(render(create_alpha_group(prefix+"<002d> Tj "+tail,""),72u,actual)==EXIT_SUCCESS);
+        CHECK(render(create_alpha_group(prefix+"<002d> Tj ET BT 3.852 1 Td "+tail,""),
+            72u,reference)==EXIT_SUCCESS && actual==reference);
+    }
     for(const char *unsupported : {"/ColorBurn gs 0 0 12 4 re f","/ColorBurn gs /Plain Do",
-        "/ColorBurn gs BT /F 4 Tf 1 1 Td <002d> Tj ET",
-        "/Multiply gs BT /F 4 Tf 1 1 Td <002d> Tj /Reset gs <002d> Tj ET",
-        "/Multiply gs BT /F 4 Tf 1 1 Td <002d> Tj 1 0 0 rg <002d> Tj ET"}) {
+        "/ColorBurn gs BT /F 4 Tf 1 1 Td <002d> Tj ET"}) {
         CHECK(render(create_alpha_group(unsupported,""),72u,actual,
             QUANTAPDF_ERROR_UNSUPPORTED)==EXIT_SUCCESS);
     }
@@ -746,6 +964,8 @@ static int graphics_state_cases(const std::string& filename)
     }
     CHECK(renders==240u && failures==16u);
     CHECK(alpha_group_cases(filename)==EXIT_SUCCESS);
+    CHECK(transparent_page_cases(filename)==EXIT_SUCCESS);
+    CHECK(region_cases(filename)==EXIT_SUCCESS);
     std::printf("Dynamic q/Q: %zu full RGB renders, 4097 frames, long state traffic, split/encrypted streams, %zu atomic errors\n",renders,failures);
     return EXIT_SUCCESS;
 }

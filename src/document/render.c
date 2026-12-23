@@ -1,86 +1,39 @@
 #include "core/bitmap_internal.h"
 #include "document/document_internal.h"
 #include "backend/builtin_native_bitmap.h"
-#include "render/native_device_plan.h"
+#include "render/ir_raster_v1.h"
 
-#include <limits.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* Public integer-DPI quarter turns permute the COMPLETE native RGB
- * output at the same already-qualified target DPI, never a 72-DPI
- * upscaler or second source renderer. This private 72-unit pixel-space
- * C11 device plan validates the image's discrete width/height and
- * one-million-pixel ceiling before swapping rows/columns. The actual
- * source raster has already been generated at the requested DPI.
- * Source PDF /Rotate and non-orthogonal angles remain unsupported. */
-static quantapdf_status quantapdf_native_rotate_rgb_device(
+/* Quarter turns permute entire pixels after sampling at the requested DPI.
+ * Both packed layouts have the same pixel count and byte size after a turn. */
+static quantapdf_status quantapdf_native_rotate_bitmap(
     quantapdf_backend_bitmap *bitmap, int rotation)
 {
-    quantapdf_native_device_plan plan={0};
-    char canonical_box[64];
-    size_t sw,sh,pixels,src_stride,dst_stride,bytes;
-    unsigned char *turned;
-    quantapdf_status status;
-    int printed;
-    if(bitmap==NULL || bitmap->data==NULL ||
-       bitmap->width<=0 || bitmap->height<=0 ||
-       bitmap->components!=3 ||
-       (rotation!=90 && rotation!=180 && rotation!=270))
-        return QUANTAPDF_ERROR_BACKEND;
-    sw=(size_t)bitmap->width;
-    sh=(size_t)bitmap->height;
-    if(sw>(size_t)INT_MAX/3u ||
-       sh>QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS ||
-       sw>QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS/sh)
-        return QUANTAPDF_ERROR_UNSUPPORTED;
-    pixels=sw*sh;
-    src_stride=sw*3u;
-    bytes=pixels*3u;
-    if(bitmap->stride!=(int)src_stride || bitmap->size!=bytes)
-        return QUANTAPDF_ERROR_BACKEND;
-    printed=snprintf(canonical_box,sizeof(canonical_box),
-                     "0 0 %d %d",bitmap->width,bitmap->height);
-    if(printed<0 || (size_t)printed>=sizeof(canonical_box))
-        return QUANTAPDF_ERROR_UNSUPPORTED;
-    status=quantapdf_native_device_plan_create(
-        canonical_box,canonical_box,"1",rotation,72u,
-        QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS,&plan);
-    if(status!=QUANTAPDF_OK)return status;
-    if(plan.width!=(rotation==180?sw:sh) ||
-       plan.height!=(rotation==180?sh:sw) ||
-       plan.width>(size_t)INT_MAX/3u ||
-       plan.height>(size_t)INT_MAX ||
-       plan.width*plan.height!=pixels ||
-       plan.stride!=plan.width*4u ||
-       plan.size!=pixels*4u)
-        return QUANTAPDF_ERROR_UNSUPPORTED;
-    dst_stride=plan.width*3u;
-    turned=(unsigned char *)malloc(bytes);
+    const size_t sw=(size_t)bitmap->width, sh=(size_t)bitmap->height;
+    const size_t channels=(size_t)bitmap->components;
+    const size_t width=rotation==180?sw:sh;
+    const size_t height=rotation==180?sh:sw;
+    const size_t stride=width*channels;
+    unsigned char *turned=(unsigned char *)malloc(bitmap->size);
     if(turned==NULL)return QUANTAPDF_ERROR_NOMEM;
-    for(size_t sy=0u;sy<sh;++sy)
-        for(size_t sx=0u;sx<sw;++sx) {
-            size_t dx,dy;
-            if(rotation==90) {
-                dx=sh-1u-sy;dy=sx;
-            } else if(rotation==180) {
-                dx=sw-1u-sx;dy=sh-1u-sy;
-            } else {
-                dx=sy;dy=sw-1u-sx;
-            }
-            memcpy(turned+dy*dst_stride+dx*3u,
-                   bitmap->data+sy*src_stride+sx*3u,3u);
+
+    for(size_t y=0u;y<sh;++y)
+        for(size_t x=0u;x<sw;++x) {
+            const size_t dx=rotation==90?sh-1u-y:rotation==180?sw-1u-x:y;
+            const size_t dy=rotation==90?x:rotation==180?sh-1u-y:sw-1u-x;
+            memcpy(turned+dy*stride+dx*channels,
+                   bitmap->data+y*(size_t)bitmap->stride+x*channels,channels);
         }
     free(bitmap->data);
     bitmap->data=turned;
-    bitmap->width=(int)plan.width;
-    bitmap->height=(int)plan.height;
-    bitmap->stride=(int)dst_stride;
-    bitmap->size=bytes;
+    bitmap->width=(int)width;
+    bitmap->height=(int)height;
+    bitmap->stride=(int)stride;
     return QUANTAPDF_OK;
 }
 
@@ -96,13 +49,6 @@ static quantapdf_status quantapdf_render_page_transformed(
     quantapdf_backend_bitmap rendered = {0};
     quantapdf_context_lease_internal prepared_domain={0};
     quantapdf_status status;
-    const quantapdf_native_page_limits limits = {
-        /* qpdf owns arbitrarily split/encoded Contents. The remaining paint
-         * and raster limits belong to their existing IR implementations. */
-        {SIZE_MAX,SIZE_MAX,SIZE_MAX,1000000u,1000000u,
-         4000000u,8u},
-        {1000000u,SIZE_MAX,512u,8000000u,1000000u,4000000u}
-    };
     quantapdf_native_page_device device = {0};
 
     if (out_bitmap == NULL)
@@ -115,23 +61,18 @@ static quantapdf_status quantapdf_render_page_transformed(
         !isfinite(rotation_degrees) || (alpha != 0 && alpha != 1))
         return QUANTAPDF_ERROR_ARGUMENT;
 
-    /* Complete caller-selected original PageTree leaf -> Source V10
-     * -> owned one-page local IR -> one C11 Raster at actual DPI.
-     * The local IR slot zero never changes which original page is read.
-     * No 72-DPI upscale, alternative provider or fallback. */
+    /* Source resolves the page's intrinsic orientation first. The caller's
+     * quarter turn permutes the selected region after native sampling. */
     if (page->page_index < 0 ||
         (rotation_degrees != 0.0f &&
          rotation_degrees != 90.0f &&
          rotation_degrees != 180.0f &&
-         rotation_degrees != 270.0f) ||
-        clip != NULL || alpha != 0)
+         rotation_degrees != 270.0f))
         return QUANTAPDF_ERROR_UNSUPPORTED;
     device.page_index = (size_t)page->page_index;
     device.dpi = dpi;
-    /* The source producer always draws a complete unrotated page;
-     * its already validated pixels are then oriented by the plan. */
-    device.rotation_degrees = 0.0f;
     device.clip_enabled = clip != NULL;
+    if(clip!=NULL)device.clip=*clip;
     device.alpha = alpha;
 
     status = quantapdf_context_retain_internal(page->context);
@@ -151,9 +92,9 @@ static quantapdf_status quantapdf_render_page_transformed(
 
 
     status=quantapdf_builtin_render_bitmap(
-        page->backend,&limits,&device,&prepared_domain,&rendered);
+        page->backend,&quantapdf_native_default_limits,&device,&prepared_domain,&rendered);
     if(status==QUANTAPDF_OK && rotation_degrees!=0.0f)
-        status=quantapdf_native_rotate_rgb_device(&rendered,(int)rotation_degrees);
+        status=quantapdf_native_rotate_bitmap(&rendered,(int)rotation_degrees);
     quantapdf_context_lease_drop_internal(&prepared_domain);
     if (status != QUANTAPDF_OK) {
         free(rendered.data);
@@ -205,7 +146,7 @@ quantapdf_status quantapdf_render_page_with_options(
 }
 
 /* Deterministic RGB area resampling for an ALREADY fully admitted native
- * page. Bound work by the original Source V10 max one-million pixels.
+ * page. Bound work by the same surface limit as the native device.
  * Integer numerator intersections avoid floating accumulation, precision
  * drift and a second imaging provider. The Bitmap keeps its single Context
  * reference; on failure the caller drops the original complete bitmap. */
@@ -224,7 +165,7 @@ static quantapdf_status quantapdf_native_thumbnail_reduce(
     sw=(size_t)bitmap->width;
     sh=(size_t)bitmap->height;
     if(sw>SIZE_MAX/3u || sh>SIZE_MAX/sw ||
-       sw*sh>1000000u || bitmap->stride!=(int)(sw*3u))
+       sw*sh>QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS || bitmap->stride!=(int)(sw*3u))
         return QUANTAPDF_ERROR_BACKEND;
     source_stride=sw*3u;
     if(sh>SIZE_MAX/source_stride ||

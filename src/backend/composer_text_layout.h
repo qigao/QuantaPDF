@@ -9,6 +9,7 @@
 #include "ttf_font.h"
 
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,8 @@ struct embedded_glyph_item {
 struct embedded_text_line {
     std::vector<embedded_glyph_item> glyphs;
     double width_points = 0.0;
+    size_t frame = 0u;
+    double baseline = 0.0;
 };
 
 quantapdf_status layout_base14_text(
@@ -41,7 +44,8 @@ quantapdf_status layout_embedded_text(
     quantapdf_composer_embedded_text_options const& options,
     ttf_font_face const& face,
     double max_width,
-    std::vector<embedded_text_line>* out_lines);
+    std::vector<embedded_text_line>* out_lines,
+    std::span<const quantapdf_pdf_text_frame> frames = {});
 
 } // namespace quantapdf::detail
 

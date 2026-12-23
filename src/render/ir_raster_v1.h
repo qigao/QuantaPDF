@@ -9,6 +9,17 @@
 extern "C" {
 #endif
 
+/* Maximum accepted by the V1 edge compiler. Scene storage grows on demand. */
+#define QUANTAPDF_NATIVE_RASTER_MAX_EDGES 65536u
+
+/* A single page-wide allowance. Each output pixel funds four passes
+ * over the 4x4 grid. Small regions retain room for complex geometry. */
+#define QUANTAPDF_NATIVE_SCENE_WORK_PER_PIXEL ((size_t)64u)
+#define QUANTAPDF_NATIVE_SCENE_WORK_FLOOR ((size_t)8000000u)
+
+/* Scratch shared by all non-isolated knockout groups on a page. */
+size_t quantapdf_native_knockout_pixel_bytes_v1(void);
+
 /* Additional explicit limits; every sampled edge test is charged before
  * publishing pixels. Sampling uses a fixed 4 x 4 grid. Exact text may
  * classify into a private temporary image which is discarded on failure.
@@ -61,7 +72,11 @@ typedef struct quantapdf_native_geometry_v1 {
     quantapdf_native_work_ledger_v1 *ledger;
     quantapdf_native_work_lease_v1 lease;
     int executed;
+    int suppress_background;
     size_t sample_tests; /* deterministic work of the immutable compiled draws */
+    /* Optional synchronous output for a one-pixel transparent scene.
+     * Index in the expanded draw list, or SIZE_MAX for no coverage. */
+    size_t *hit_draw;
 } quantapdf_native_geometry_v1;
 
 typedef struct quantapdf_native_geometry_info_v1 {
@@ -277,9 +292,8 @@ quantapdf_status quantapdf_ir_raster_render_v1_texample_physical_dpi_three_layer
  * RGB/Gray Images, preserved in original paint/glyph order. Images use
  * nearest pixel-center sampling and the same n/16 blend. Each draw may bind
  * a frozen root Clip; glyph and Clip intersect before coverage is averaged.
- * Expansion uses count-sized
- * temporary storage with the 4096-command and existing 512-edge/8M/1M-pixel
- * budgets. Atomic output even on a late glyph. */
+ * Expansion uses count-sized temporary storage within the page's edge,
+ * work and pixel budgets. Atomic output even on a late glyph. */
 quantapdf_status quantapdf_ir_raster_render_v1_scene(
     const quantapdf_ir *source,const quantapdf_ir_raster_v1_limits *limits,
     const quantapdf_native_device_plan *plan,size_t *out_sample_tests,quantapdf_ir_raster_image *out_image);

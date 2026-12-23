@@ -8,35 +8,34 @@ before image inspection or bitmap creation. No new public ABI is introduced.
 
 ## Admitted image observations
 
-- Repeated Image XObjects, inherited page resources, local Form resources,
+- Repeated Image XObjects, inline images, inherited page resources, local Form resources,
   nested Form matrices and q/Q placement across multiple content streams.
 - Visible page-box intersection, inherited quarter rotation and leaf UserUnit
   produce public display-coordinate quads. Unlike the former image adapter,
   UserUnit is applied explicitly, consistently with page bounds and links.
-- DeviceGray/DeviceRGB samples at 1/2/4/8/16 bits, row padding, Decode ranges,
-  named color resources and Indexed palettes with Gray/RGB bases.
+- DeviceGray/DeviceRGB/DeviceCMYK samples at 1/2/4/8/16 bits, row padding, Decode
+  ranges, named resources and Indexed palettes with device bases.
 - Bounded qpdf lossless stream decoding, including predictor processing.
-  JPEG uses the existing libjpeg dependency through an owned C decoder:
-  original dimensions, component counts and working budget are checked before
-  pixel allocation. Baseline Gray/RGB JPEGs and lossless wrappers are admitted.
-  PDF DCT ColorTransform 0/1 is explicit; it is not guessed from the PDF color
-  space. Progressive JPEG remains unsupported under the existing JPEG policy.
-- Intrinsic grayscale soft masks, nearest sample mapping for differing mask
+  The C decoder uses libjpeg and checks the original dimensions, component
+  counts and working budget before
+  pixel allocation. The JPEG tests cover baseline and progressive scans,
+  lossless wrappers and explicit DCT ColorTransform 0/1.
+- Intrinsic grayscale soft masks, explicit bitmap masks, independent mask
   dimensions, Matte correction, color-key masks and nonstroking alpha from gs.
-  The retained bitmap is RGB or premultiplied RGBA; fully opaque masks preserve
+  The retained bitmap is RGB or premultiplied RGBA. Fully opaque masks preserve
   RGB output. q/Q restores placement and opacity independently of resources.
+- A standalone stencil retains its one-bit source metadata. The snapshot
+  applies Decode, nonstroking device color and opacity separately for every
+  occurrence. A transparent sample has zero premultiplied RGB.
 
-The old PDFium image traversal/decoding entry point and its bitmap retry path
-are removed. Rendering remains the production PDFium caller; plain and structured text
-now use [native source interpretation](native-text.md).
+Rendering and extraction share the image decoder. Plain and structured
+text use [native source interpretation](native-text.md).
 
 ## Refusal and work bounds
 
-Unknown/inline-image operators, stencil images, explicit mask streams,
-CMYK/ICC/calibrated/special color spaces, external graphics-state soft masks
-and custom transfer functions are not admitted. These remain native coverage
-work under #145/#208. Unsupported cases return an explicit error with no
-partial image list; there is no PDFium retry or partial-success inventory.
+Unknown operators, ICC and calibrated spaces, pattern-colored stencils,
+external graphics-state soft masks and custom transfer functions are not
+admitted. Unsupported cases return an explicit error with no partial image list.
 
 Each projection bounds decoded content to 8 MiB, retained pixels to 64 MiB,
 occurrences to 4,096, operator/lookup visits to 1,000,000, Form depth to 32,
@@ -44,19 +43,17 @@ graphics saves to 128 and filter chains to 16. Each new image also needs room
 for its worst-case RGBA size before decoding. Source dimensions, row sizes,
 sample counts and JPEG dimensions are checked independently. These output
 limits are not an aggregate quota for every allocator internal to qpdf or
-libjpeg. Parser streams live in a temporary QPDF instance; repeated observation
+libjpeg. Parser streams live in a temporary QPDF instance. Repeated observation
 does not add synthetic streams to the source provider's document.
 
 ## Verification
 
-`quantapdf.native_document` compiles the actual production facade and structure
-sources without the PDFium adapter/runtime, upstream headers or link target.
-Its image scenarios cover independent pixel/quad goldens, transformed Forms,
-split content, inherited resources, rotation/UserUnit, all admitted bit depths,
-Indexed/Decode, masks, q/Q opacity restoration, Gray/RGB/wrapped JPEG,
-ColorTransform 0/1, detached lifetimes, late unsupported content and capacity
-refusals. Existing image, bitmap, Composer, crop/trim, recompression and security
-semantics tests run against the same public image path.
+`quantapdf.native_inline_images` checks page and Form placement, inline
+abbreviations, binary rows, chained filters, per-occurrence stencil colors,
+detached lifetimes and late errors. `quantapdf.native_inline_images_oom`
+checks repeated Form budgets and failed image publication.
 
-These are native image-observation qualifications. They do not certify full
-source-image rendering or complete PDFium-free SDK packaging.
+`quantapdf.native_image_depth` and `quantapdf.native_jpeg_images` compare
+rendered and extracted samples with expected pixels. The cases include
+Indexed/Decode, masks, wrapped JPEG, ColorTransform and malformed resources.
+`quantapdf.native_form_xobjects` checks scope, placement and detached snapshots.

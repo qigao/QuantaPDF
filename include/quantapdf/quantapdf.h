@@ -616,7 +616,15 @@ typedef enum quantapdf_page_box {
     QUANTAPDF_PAGE_BOX_CROP = 1
 } quantapdf_page_box;
 
-/* Current render options; callers initialize all fields. */
+/* Initialize all fields. Positive finite DPI, clockwise rotation of 0, 90,
+ * 180 or 270 degrees. With clip_enabled, clip is a finite, nonempty region
+ * in displayed points (top left, y down) before this rotation. Round its
+ * edges outward to the page pixel grid. Off-page pixels retain the background.
+ * The separate Stroke renderer currently rejects regions as UNSUPPORTED.
+ * alpha=0 renders packed RGB8 on white. alpha=1 renders straight RGBA8 on
+ * transparent black. Rows run top to bottom with no padding in either mode.
+ * The bitmap owns its pixels until quantapdf_drop_bitmap, independently
+ * of its source page. On failure the render call clears the output handle. */
 typedef struct quantapdf_render_options {
     float dpi;
     float rotation_degrees;
@@ -1316,6 +1324,100 @@ QUANTAPDF_API quantapdf_status quantapdf_output_save_file(
 QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_begin(
     quantapdf_document *document,
     quantapdf_pdf_edit **out_edit);
+
+typedef enum quantapdf_page_object_kind {
+    QUANTAPDF_PAGE_OBJECT_TEXT = 1,
+    QUANTAPDF_PAGE_OBJECT_IMAGE = 2,
+    QUANTAPDF_PAGE_OBJECT_PATH = 3,
+    QUANTAPDF_PAGE_OBJECT_FORM = 4
+} quantapdf_page_object_kind;
+
+/* One page occurrence followed by up to 32 Form-local indices.
+ * All indices are zero-based in the current edit. A zero depth denotes
+ * the page when listing, or a miss when picking. */
+#define QUANTAPDF_PAGE_OBJECT_PATH_CAPACITY 33u
+typedef struct quantapdf_page_object_path {
+    size_t depth;
+    size_t indices[QUANTAPDF_PAGE_OBJECT_PATH_CAPACITY];
+} quantapdf_page_object_path;
+
+/* Inspect top-level paint occurrences in stream order. One text object
+ * spans BT to ET. Each invocation of a shared XObject is separate.
+ * Pass NULL, 0 to count. Writes at most capacity kinds and reports the
+ * total. Zero-based indices refer to the current edit, so enumerate again
+ * after deletion. A failed operation publishes no page changes. */
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_page_objects(
+    quantapdf_pdf_edit *edit, int page_index, quantapdf_page_object_kind *kinds,
+    size_t capacity, size_t *out_count);
+
+/* Find the topmost occurrence painting the pixel containing point at dpi.
+ * Use displayed page points before caller-supplied display rotation or
+ * region offsets. On success *out_index is a current page_objects index,
+ * or SIZE_MAX for empty space. On failure *out_index is SIZE_MAX. */
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_hit_test(
+    quantapdf_pdf_edit *edit, int page_index, quantapdf_point point,
+    float dpi, size_t *out_index);
+
+/* Move in displayed page points, positive right and down. */
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_object_move(
+    quantapdf_pdf_edit *edit, int page_index, size_t index, quantapdf_point delta);
+
+/* Remove one paint occurrence. Shared resources may remain in the PDF.
+ * This operation does not perform secure redaction. */
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_object_delete(
+    quantapdf_pdf_edit *edit, int page_index, size_t index);
+
+/* Replace one occurrence in paint order with the contents of a borrowed,
+ * nonempty one-page Composer. Its background is omitted. origin is the
+ * displayed top-left of the replacement in page points. The resulting
+ * Form has independent resources. Links and outlines are unsupported.
+ * Release the Composer at any time after this call. */
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_object_replace(
+    quantapdf_pdf_edit *edit, int page_index, size_t index,
+    quantapdf_point origin, const quantapdf_composer *replacement);
+
+/* As hit_test, descending through ordinary Form invocations to the
+ * painted leaf. Clears the caller-owned result on a miss or failure. */
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_hit_test_path(
+    quantapdf_pdf_edit *edit, int page_index, quantapdf_point point,
+    float dpi, quantapdf_page_object_path *out_path);
+
+/* List immediate children of a borrowed Form path or the page (depth 0).
+ * Capacity and count follow page_objects. */
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_path_objects(
+    quantapdf_pdf_edit *edit, int page_index, const quantapdf_page_object_path *parent,
+    quantapdf_page_object_kind *kinds, size_t capacity, size_t *out_count);
+
+/* Apply the corresponding object operation to a nonempty borrowed path.
+ * Only this invocation changes. Coordinates remain displayed page points.
+ * The enclosing Forms keep their clipping boxes. Replacement borrows the
+ * same single-page Composer as object_replace. Re-select after deletion. */
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_path_move(
+    quantapdf_pdf_edit *edit, int page_index, const quantapdf_page_object_path *path,
+    quantapdf_point delta);
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_path_delete(
+    quantapdf_pdf_edit *edit, int page_index, const quantapdf_page_object_path *path);
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_path_replace(
+    quantapdf_pdf_edit *edit, int page_index, const quantapdf_page_object_path *path,
+    quantapdf_point origin, const quantapdf_composer *replacement);
+
+typedef struct quantapdf_pdf_text_frame {
+    quantapdf_page_object_path path;
+    quantapdf_rect bounds;
+} quantapdf_pdf_text_frame;
+
+/* Replace distinct text blocks on one page with a UTF-8 paragraph in
+ * frame array order. Bounds must lie within the displayed page, in points.
+ * The first baseline is one font size below y0. Supply a registered TrueType
+ * font. Use wrap=1 and graphics_state_id=0. All inputs are borrowed only
+ * for this call. Unused frames stay editable as empty text blocks.
+ * Overflow returns UNSUPPORTED. Failure leaves every frame unchanged.
+ * Existing clipping and Form boxes still apply. */
+QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_reflow_text(
+    quantapdf_pdf_edit *edit, int page_index,
+    const quantapdf_pdf_text_frame *frames, size_t frame_count,
+    const char *text_utf8, const quantapdf_composer *fonts,
+    const quantapdf_composer_embedded_text_options *options);
 
 QUANTAPDF_API quantapdf_status quantapdf_pdf_edit_form_snapshot(
     quantapdf_pdf_edit *edit,

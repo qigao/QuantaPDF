@@ -80,7 +80,7 @@ void mappings()
     TCHECK(one.extract()=="ABC");
     one.face.replaceKey("/Encoding",Obj::parse("<< /BaseEncoding /WinAnsiEncoding /Differences [32 /space] >>"));
     TCHECK(one.extract()=="ABC");
-    one.face.removeKey("/ToUnicode"); one.content("BT /F 12 Tf ( ) Tj ET"); one.extract(QUANTAPDF_ERROR_UNSUPPORTED);
+    one.face.removeKey("/ToUnicode"); one.content("BT /F 12 Tf ( ) Tj ET"); TCHECK(one.extract()==" ");
 }
 void state()
 {
@@ -95,6 +95,7 @@ void state()
     TCHECK(f.extract()=="A B\r\nC\r\nD");
     Obj gs=Obj::newDictionary(),g=Obj::newDictionary(); g.replaceKey("/Font",Obj::newArray({f.face,Obj::newInteger(10)})); gs.replaceKey("/G",g); f.resources.replaceKey("/ExtGState",gs);
     f.content("/G gs BT (GS) Tj ET"); TCHECK(f.extract()=="GS");
+    f.content("BT /F 12 Tf (prefix) Tj ET BI /W 1 /H 1 /BPC 8 /CS /G ID x EI"); TCHECK(f.extract()=="prefix");
 }
 void forms()
 {
@@ -114,7 +115,7 @@ void refusals()
     fixture f;
     f.content("BT /F 12 Tf (prefix) Tj ET /Span << /ActualText (replacement) >> BDC EMC"); f.extract(QUANTAPDF_ERROR_UNSUPPORTED);
     f.content("BT /F 12 Tf (prefix) Tj ET bogus"); f.extract(QUANTAPDF_ERROR_UNSUPPORTED);
-    f.content("BT /F 12 Tf (prefix) Tj ET BI /W 1 /H 1 /BPC 8 /CS /G ID x EI"); f.extract(QUANTAPDF_ERROR_UNSUPPORTED);
+    f.content("BT /F 12 Tf (prefix) Tj ET BI /W ID x EI"); f.extract(QUANTAPDF_ERROR_FORMAT);
     f.content("BT /F 12 Tf (prefix) Tj"); f.extract(QUANTAPDF_ERROR_FORMAT);
     f.content("BT /F 12 Tf (prefix) Tj ET Q"); f.extract(QUANTAPDF_ERROR_FORMAT);
     f.content("BT /F 12 Tf (\\037) Tj ET"); f.extract(QUANTAPDF_ERROR_UNSUPPORTED);

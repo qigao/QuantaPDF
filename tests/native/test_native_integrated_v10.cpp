@@ -304,7 +304,7 @@ static int negative()
 {
     const char *const bad[]={
         "1 0 0 rg 12 10 -8 -6 re f 1 w 2 G 1 M [1] 0 d S",
-        "0 w 0 G 0 0 0 RG 0 0 0 1 K 1 M [] 0 d 12 10 -8 -6 re f BT 1 Tr ET",
+        "0 w 0 G 0 0 0 RG 0 0 0 1 K 1 M [] 0 d 12 10 -8 -6 re f BT /Span MP ET",
         "0 w 1 0 0 rg 12 10 -8 -6 re f 1000001 M",
         "0 w 12 10 -8 -6 re f [0 0] 0 d",
         "0 G 2 2 3 3 re n 12 10 -8 -6 re f 2 G",
@@ -313,9 +313,9 @@ static int negative()
         "12 10 -8 -6 re W 1 M n",
         "q 20 15 -8 -9 re W n q 16 0 0 12 8 3 cm /Missing Do Q Q",
         "0 G 2 2 3 3 re n 12 10 -8 -6 re f 1 n",
-        "1 0 0 rg 12 10 -8 -6 re f q 16 0 0 12 8 3 cm /I Do Q S",
+        "1 0 0 rg 12 10 -8 -6 re f q 16 0 0 12 8 3 cm /I Do Q 1 S",
         "q 20 15 -8 -9 re W* n q 16 0 0 12 8 3 cm /I Do Q Q 0 0 2 RG",
-        "1 0 0 rg 12 10 -8 -6 re f 0 0 0 1 K 0 1 1 0 k",
+        "1 0 0 rg 12 10 -8 -6 re f 0 0 0 1 K 0 1 1 2 k",
         "1 0 0 rg 12 10 -8 -6 re f q 16 0 0 12 8 3 cm /I Do Q [0 0] 0 d"
     };
     for(const char *ops:bad)
@@ -428,7 +428,7 @@ static int lexical_rejection_cases()
         literal_original("1.25",bad_crop,1,0,painted,false),
         literal_original("1.25",bad_crop,2,0,painted,false),
         literal_original("1.250000000000000000",box,0,0,
-                         painted+" S",false)
+                         painted+" 1 S",false)
     };
     for(const auto& source:invalid)
     for(int dpi:{72,96,144}) {
@@ -541,23 +541,26 @@ static int active_crop_rejection_cases()
         "q 20 15 -8 -9 re W* n q 16 0 0 12 8 3 cm /I Do Q Q";
     for(int crop_mode:{1,2}) {
         for(int dpi:{72,96,144}) {
-            std::vector<unsigned char> reference,zero_area;
+            std::vector<unsigned char> reference,zero_area,recolored;
             CHECK(render(literal_original("1.25",box,crop_mode,0,painted,false,crop),
                 5,0,dpi,reference,16,16)==EXIT_SUCCESS);
             CHECK(render(literal_original("1.25",box,crop_mode,0,painted+" 12 10 -0 -6 re f",false,crop),
                 5,0,dpi,zero_area,16,16)==EXIT_SUCCESS);
             CHECK(reference==zero_area);
+            CHECK(render(literal_original("1.25",box,crop_mode,0,painted+" 0 1 1 0 k",false,crop),
+                5,0,dpi,recolored,16,16)==EXIT_SUCCESS);
+            CHECK(reference==recolored);
         }
         const std::vector<std::string> invalid={
             literal_original("1.25",box,crop_mode,0,painted,false,bad_crop),
             literal_original("1.250000000000000001",box,crop_mode,0,painted,false,crop),
             literal_original("1.2500000000000000000",box,crop_mode,0,painted,false,crop),
-            literal_original("1.25",box,crop_mode,0,painted+" S",false,crop),
+            literal_original("1.25",box,crop_mode,0,painted+" 1 S",false,crop),
             literal_original("1.25",box,crop_mode,0,painted+" 2 G",false,crop),
             literal_original("1.25",box,crop_mode,0,painted+" 1 n",false,crop),
-            literal_original("1.25",box,crop_mode,0,painted+" 0 1 1 0 k",false,crop),
+            literal_original("1.25",box,crop_mode,0,painted+" 0 1 1 2 k",false,crop),
             literal_original("1.25",box,crop_mode,0,painted+" [0 0] 0 d",false,crop),
-            literal_original("1.25",box,crop_mode,0,clipped+" 1 M S",true,crop)
+            literal_original("1.25",box,crop_mode,0,clipped+" 1 M 1 S",true,crop)
         };
         for(const auto& source:invalid)
         for(int dpi:{72,96,144}) {
@@ -690,7 +693,7 @@ static int split_content_state_and_failure_cases()
         bool image;
     };
     const std::vector<bad_stream> invalid={
-        {"1 0 0 rg 12 10 -8 -6 re f","S",false},
+        {"1 0 0 rg 12 10 -8 -6 re f","1 S",false},
         {"1 0 0 rg 12 10 -8 -6 re f","2 G",false},
         {"1 0 0 rg 12 10 -8 -6 re f","[0 0] 0 d",false},
         {"q 20 15 -8 -9 re W","n q 16 0 0 12 8 3 cm /Missing Do Q Q",true},

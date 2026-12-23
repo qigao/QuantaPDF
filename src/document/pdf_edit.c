@@ -1,7 +1,10 @@
 #include "document/document_internal.h"
 #include "core/output_internal.h"
+#include "backend/builtin_native_page.h"
 #include "pdf_edit_internal.h"
+#include "composer/composer_internal.h"
 
+#include <math.h>
 #include <stdlib.h>
 
 quantapdf_status quantapdf_pdf_edit_begin(
@@ -35,6 +38,153 @@ quantapdf_status quantapdf_pdf_edit_begin(
     }
     *out_edit = edit;
     return QUANTAPDF_OK;
+}
+
+quantapdf_status quantapdf_pdf_edit_page_objects(
+    quantapdf_pdf_edit *edit, int page_index, quantapdf_page_object_kind *kinds,
+    size_t capacity, size_t *out_count)
+{
+    const quantapdf_page_object_path root = {0};
+    return quantapdf_pdf_edit_path_objects(edit, page_index, &root, kinds, capacity, out_count);
+}
+
+quantapdf_status quantapdf_pdf_edit_path_objects(
+    quantapdf_pdf_edit *edit, int page_index, const quantapdf_page_object_path *parent,
+    quantapdf_page_object_kind *kinds, size_t capacity, size_t *out_count)
+{
+    if (out_count == NULL)
+        return QUANTAPDF_ERROR_ARGUMENT;
+    *out_count = 0;
+    if (edit == NULL || page_index < 0 || (capacity && !kinds) ||
+        !parent || parent->depth >= QUANTAPDF_PAGE_OBJECT_PATH_CAPACITY)
+        return QUANTAPDF_ERROR_ARGUMENT;
+    const quantapdf_backend_content_request request = {
+        .parents = parent->indices, .parent_count = parent->depth,
+        .action = QUANTAPDF_CONTENT_LIST, .kinds = kinds, .capacity = capacity, .count = out_count};
+    return edit->ops->content(edit->backend, page_index, &request);
+}
+
+static quantapdf_status edit_hit(
+    quantapdf_pdf_edit *edit, int page_index, quantapdf_point point,
+    float dpi, int nested, quantapdf_page_object_path *out_path)
+{
+    if (!out_path)
+        return QUANTAPDF_ERROR_ARGUMENT;
+    *out_path = (quantapdf_page_object_path){0};
+    if (!edit || page_index < 0 || !isfinite(point.x) || !isfinite(point.y) ||
+        !isfinite(dpi) || dpi <= 0)
+        return QUANTAPDF_ERROR_ARGUMENT;
+    quantapdf_context_lease_internal lease = {0};
+    quantapdf_status status = quantapdf_context_lease_acquire_internal(edit->context, &lease);
+    if (status != QUANTAPDF_OK)
+        return status;
+    status = quantapdf_native_hit_test(edit->backend, page_index, point, dpi, &lease, nested, out_path);
+    quantapdf_context_lease_drop_internal(&lease);
+    return status;
+}
+
+quantapdf_status quantapdf_pdf_edit_hit_test(
+    quantapdf_pdf_edit *edit, int page_index, quantapdf_point point,
+    float dpi, size_t *out_index)
+{
+    if (!out_index)
+        return QUANTAPDF_ERROR_ARGUMENT;
+    quantapdf_page_object_path path;
+    quantapdf_status status = edit_hit(edit, page_index, point, dpi, 0, &path);
+    *out_index = path.depth ? path.indices[0] : SIZE_MAX;
+    return status;
+}
+
+quantapdf_status quantapdf_pdf_edit_hit_test_path(
+    quantapdf_pdf_edit *edit, int page_index, quantapdf_point point,
+    float dpi, quantapdf_page_object_path *out_path)
+{
+    return edit_hit(edit, page_index, point, dpi, 1, out_path);
+}
+
+static quantapdf_status edit_path(
+    quantapdf_pdf_edit *edit, int page_index, const quantapdf_page_object_path *path,
+    enum quantapdf_content_action action, quantapdf_point point, const quantapdf_ir *replacement)
+{
+    if (!edit || page_index < 0 || !path || !path->depth ||
+        path->depth > QUANTAPDF_PAGE_OBJECT_PATH_CAPACITY ||
+        !isfinite(point.x) || !isfinite(point.y))
+        return QUANTAPDF_ERROR_ARGUMENT;
+    if (action == QUANTAPDF_CONTENT_REPLACE) {
+        if (!replacement || replacement->page_count != 1u || !replacement->operation_count)
+            return QUANTAPDF_ERROR_ARGUMENT;
+        /* The replacement introduces one more Form invocation. */
+        if (replacement->link_count || replacement->outline_count ||
+            path->depth == QUANTAPDF_PAGE_OBJECT_PATH_CAPACITY)
+            return QUANTAPDF_ERROR_UNSUPPORTED;
+    }
+    const quantapdf_backend_content_request request = {
+        .action = action, .index = path->indices[path->depth - 1u],
+        .parents = path->indices, .parent_count = path->depth - 1u,
+        .point = point, .replacement = replacement};
+    return edit->ops->content(edit->backend, page_index, &request);
+}
+
+quantapdf_status quantapdf_pdf_edit_object_move(
+    quantapdf_pdf_edit *edit, int page_index, size_t index, quantapdf_point delta)
+{
+    const quantapdf_page_object_path path = {1, {index}};
+    return quantapdf_pdf_edit_path_move(edit, page_index, &path, delta);
+}
+
+quantapdf_status quantapdf_pdf_edit_object_delete(
+    quantapdf_pdf_edit *edit, int page_index, size_t index)
+{
+    const quantapdf_page_object_path path = {1, {index}};
+    return quantapdf_pdf_edit_path_delete(edit, page_index, &path);
+}
+
+quantapdf_status quantapdf_pdf_edit_object_replace(
+    quantapdf_pdf_edit *edit, int page_index, size_t index, quantapdf_point origin,
+    const quantapdf_composer *replacement)
+{
+    const quantapdf_page_object_path path = {1, {index}};
+    return quantapdf_pdf_edit_path_replace(edit, page_index, &path, origin, replacement);
+}
+
+quantapdf_status quantapdf_pdf_edit_path_move(
+    quantapdf_pdf_edit *edit, int page_index, const quantapdf_page_object_path *path,
+    quantapdf_point delta)
+{
+    return edit_path(edit, page_index, path, QUANTAPDF_CONTENT_MOVE, delta, NULL);
+}
+
+quantapdf_status quantapdf_pdf_edit_path_delete(
+    quantapdf_pdf_edit *edit, int page_index, const quantapdf_page_object_path *path)
+{
+    return edit_path(edit, page_index, path, QUANTAPDF_CONTENT_DELETE, (quantapdf_point){0}, NULL);
+}
+
+quantapdf_status quantapdf_pdf_edit_path_replace(
+    quantapdf_pdf_edit *edit, int page_index, const quantapdf_page_object_path *path,
+    quantapdf_point origin, const quantapdf_composer *replacement)
+{
+    return edit_path(edit, page_index, path, QUANTAPDF_CONTENT_REPLACE, origin,
+                     replacement ? &replacement->ir : NULL);
+}
+
+quantapdf_status quantapdf_pdf_edit_reflow_text(
+    quantapdf_pdf_edit *edit, int page_index,
+    const quantapdf_pdf_text_frame *frames, size_t frame_count,
+    const char *text_utf8, const quantapdf_composer *fonts,
+    const quantapdf_composer_embedded_text_options *options)
+{
+    if (!edit || page_index < 0 || !frames || !frame_count || !text_utf8 ||
+        !quantapdf_embedded_style_valid_internal(fonts, options) || !options->wrap)
+        return QUANTAPDF_ERROR_ARGUMENT;
+    if (options->struct_size >= QUANTAPDF_COMPOSER_EMBEDDED_TEXT_OPTIONS_V2_MIN_SIZE &&
+        options->graphics_state_id != 0u)
+        return QUANTAPDF_ERROR_UNSUPPORTED;
+    const quantapdf_backend_paragraph paragraph = {
+        frames, frame_count, text_utf8, &fonts->ir.resources.fonts[options->font_id - 1u], options};
+    const quantapdf_backend_content_request request = {
+        .action = QUANTAPDF_CONTENT_REFLOW, .paragraph = &paragraph};
+    return edit->ops->content(edit->backend, page_index, &request);
 }
 
 quantapdf_status quantapdf_pdf_edit_snapshot(

@@ -33,6 +33,8 @@
 #include "native_image_affine_reference.h"
 #include "native_content_stream_fixture.h"
 #include "native_graphics_state_fixture.h"
+#include "native_form_fixture.h"
+#include "native_cjk_fixture.h"
 #include "native_ordered_paints_fixture.h"
 #include "native_ordered_text_fixture.h"
 #include "native_ordered_scene_fixture.h"
@@ -45,6 +47,7 @@ thread_local unsigned target=0u, observed=0u, faults=0u;
 thread_local size_t graphics_growths=0u,graphics_fail_growth=0u;
 thread_local size_t path_growths=0u,path_fail_growth=0u;
 thread_local size_t clip_growths=0u,clip_fail_growth=0u;
+thread_local size_t glyph_decodes=0u;
 thread_local bool armed=false;
 /* The same test-only Source unit redirects every actual C allocation in
  * its IR materializers through this one-shot returning-NULL allocator.
@@ -54,6 +57,7 @@ thread_local size_t c_fail_index=0u,c_allocations=0u,c_faults=0u;
 }
 extern "C" void quantapdf_source_stage_oom_arm(unsigned phase) noexcept
 {
+    if(phase==17u)++glyph_decodes;
     if(phase==9u) {
         ++clip_growths;
         if(clip_fail_growth!=0u && clip_growths==clip_fail_growth) {
@@ -149,9 +153,9 @@ static std::string original_pdf(bool legacy=false)
                        bytes->getSize());
 }
 
-/* Exercise all five distinct V10 Source materializers, not only the
- * original W Clip + Image + PATH case. Index 2 is a true third
- * PageTree leaf; its preceding sibling has unsupported Text, proving
+/* Exercise the owned Source payloads including a combined paint
+ * with its own dash array. Index 2 is a true third
+ * PageTree leaf. Its preceding sibling has unsupported MP, proving
  * Source does not accidentally select or render a different page. */
 static std::string original_pdf_variant(
     int kind,int quarters,size_t selected_index)
@@ -171,7 +175,7 @@ static std::string original_pdf_variant(
             "<< /Type /Page /MediaBox [0 0 32 24] >>"));
         first.replaceKey("/Parent",root);
         second.replaceKey("/Parent",root);
-        second.replaceKey("/Contents",pdf->newStream("BT 1 Tr ET"));
+        second.replaceKey("/Contents",pdf->newStream("BT /Span MP ET"));
         root.replaceKey("/Kids",Obj::newArray({first,second,selected}));
         root.replaceKey("/Count",Obj::newInteger(3));
     } else {
@@ -183,7 +187,8 @@ static std::string original_pdf_variant(
         "1 0 0 rg 4 4 8 6 re f", /* 1: PATH only */
         "q 16 0 0 12 8 3 cm /I Do Q", /* 2: IMAGE only */
         "q 12 6 8 9 re W* n q 16 0 0 12 8 3 cm /I Do Q Q",
-        "q 12 6 8 9 re W n q 16 0 0 12 8 3 cm /I Do Q Q 0.875 g 24 17 5 3 re f" /* 4: scoped mixed */
+        "q 12 6 8 9 re W n q 16 0 0 12 8 3 cm /I Do Q Q 0.875 g 24 17 5 3 re f",
+        "q 12 6 8 9 re W n q 16 0 0 12 8 3 cm /I Do Q [3 1] 0.5 d 14 7 4 6 re B Q"
     };
     if(kind>0)selected.replaceKey("/Contents",pdf->newStream(content[kind]));
     if(kind>=2) {
@@ -598,7 +603,7 @@ static bool original_texample_decimal_source_m2(
     const std::string negatives[]={
         original_decimal_source("[0 0 237.1330000011 180.44]",""),
         original_decimal_source(real_box,
-            "1 0 0 1 118.566 90.22 cm BT 1 Tr ET"),
+            "1 0 0 1 118.566 90.22 cm BT /Span MP ET"),
         original_decimal_source(real_box,
             "q 1 0 0 1 118.566 90.22 cm"),
         original_decimal_source(real_box,"/Missing Do")
@@ -1608,7 +1613,7 @@ static bool public_texample_complete_page(const char *filename)
         };
         bool edited=true;
         switch(which) {
-        case 0:stream+="\nBT 1 Tr ET\n";break;
+        case 0:stream+="\nBT /Span MP ET\n";break;
         case 1:stream+="\n0 g\n";break;
         case 2:stream+="\n0 0 1 1 re f\n";break;
         case 3:{const auto pos=stream.rfind("S");
@@ -2501,7 +2506,7 @@ static int native_ttf_subset_contracts()
     CHECK(inspect(cid,false));
     ttf_font_face unicode_face,cid_face,rejected;
     CHECK(ttf_font_face::parse(unicode.data(),unicode.size(),&unicode_face)==QUANTAPDF_OK);
-    CHECK(ttf_font_face::parse_cid(cid.data(),cid.size(),&cid_face)==QUANTAPDF_OK);
+    CHECK(ttf_font_face::parse(cid.data(),cid.size(),&cid_face,ttf_mapping::pdf_cid)==QUANTAPDF_OK);
     CHECK(ttf_font_face::parse(cid.data(),cid.size(),&rejected)!=QUANTAPDF_OK);
     used.emplace(0u,0u); /* .notdef and an accented composite retain closure. */
     for(const auto& entry:used) {
@@ -2531,6 +2536,20 @@ static int native_ttf_subset_contracts()
     CHECK(status==QUANTAPDF_ERROR_NOMEM && cid.empty() && faults==1u && !armed);
     CHECK(subset_true_type_font(face,used,&cid,ttf_subset_purpose::cid_font_file2)==QUANTAPDF_OK);
     CHECK(inspect(cid,false));
+    // This simple glyph fixes the subset's last retained GID at 257.
+    // Version 1 post uses the standard order without a name-index array.
+    std::vector<unsigned char> standard;
+    CHECK(subset_true_type_font(face,{{257u,0x111u}},&standard)==QUANTAPDF_OK);
+    std::string post(32u,'\0');
+    post[1]=1;
+    const auto program=native_pdf_font_program(std::string(standard.begin(),standard.end()),{},post);
+    ttf_font_face named;
+    CHECK(ttf_font_face::parse(reinterpret_cast<const unsigned char*>(program.data()),
+        program.size(),&named,ttf_mapping::pdf_winansi)==QUANTAPDF_OK);
+    std::map<std::string_view,uint16_t> names{{"space",0},{"A",0},{"eacute",0},{"dcroat",0},{"unknown",0}};
+    CHECK(named.num_glyphs==258u && named.post_glyphs(names)==QUANTAPDF_OK);
+    CHECK(names.at("space")==3u && names.at("A")==36u && names.at("eacute")==112u &&
+          names.at("dcroat")==257u && names.at("unknown")==0u);
     std::puts("CID FontFile2: cmap-free checksums, Unicode mapping, composite closure and OOM recovery passed");
     return EXIT_SUCCESS;
 }
@@ -4990,7 +5009,7 @@ static int mask_group_source_contract(const quantapdf_qpdf_page_limits& defaults
         bool screen=false;
         bool image=false;
     } cases[]={
-        {"0 0 4 3 re f",5u,false,false},
+        {"0 0 4 3 re f",6u,false,false},
         {"0 0 2 3 re f 3 0 -1.5 3 re f*",8u,false,false},
         {"/Precise gs 0 0 4 3 re f",6u,true,false},
         {"/Half gs 0 0 2 3 re f /Quarter gs 3 0 -1.5 3 re f*",8u,true,false},
@@ -5140,6 +5159,372 @@ static int mask_group_source_contract(const quantapdf_qpdf_page_limits& defaults
     return EXIT_SUCCESS;
 }
 
+static int stroke_word_contracts(quantapdf_qpdf_page_limits limits)
+{
+    auto pdf=QPDF::create();
+    const auto font=native_ttf_fixture();
+    pdf->processMemoryFile("Stroked word",font.data(),font.size());
+    auto page=pdf->getAllPages().front();
+    page.replaceKey("/Contents",pdf->newStream(native_stroke_word));
+    const auto bytes=native_form_fixture::write(*pdf);
+    quantapdf_ir ir{};
+    limits.max_operations=4u;
+    CHECK(native_test_page_ir(reinterpret_cast<const unsigned char*>(bytes.data()),
+        bytes.size(),&limits,0u,&ir)==QUANTAPDF_ERROR_UNSUPPORTED && cleared(ir));
+    limits.max_operations=5u;
+    CHECK(native_test_page_ir(reinterpret_cast<const unsigned char*>(bytes.data()),
+        bytes.size(),&limits,0u,&ir)==QUANTAPDF_OK && ir.operation_count==5u);
+    for(unsigned dpi:{72u,96u,144u}) {
+        quantapdf_native_page_device device{};device.dpi=float(dpi);
+        const quantapdf_ir_raster_scoped_mixed_v5_limits budget={32768u,5u,4096u,8000000u,1u,32768u};
+        quantapdf_native_prepared_page_v1 plan{};
+        CHECK(quantapdf_native_prepare_page_v1(&ir,&budget,&device,&plan)==QUANTAPDF_OK);
+        m2a_malloc_fault_state baseline{};
+        plan.malloc_fault={&baseline,m2a_malloc_fault_callback};
+        quantapdf_native_execution_receipt_v1 receipt{};
+        quantapdf_ir_raster_image out{};
+        CHECK(quantapdf_native_execute_page_v1(&plan,&receipt,&out)==QUANTAPDF_OK);
+        std::printf("Stroked word at %u dpi used %zu edges and %zu sample checks\n",
+            dpi,receipt.compiled_edges,receipt.charged_sample_work);
+        CHECK(receipt.compiled_edges>512u && receipt.charged_sample_work<=budget.max_sample_tests);
+        quantapdf_ir_raster_image_dispose(&out);
+        for(size_t fail=1;fail<=baseline.attempts;++fail) {
+            m2a_malloc_fault_state fault{};fault.fail_on=fail;
+            auto attempt=plan;attempt.malloc_fault={&fault,m2a_malloc_fault_callback};
+            quantapdf_native_execution_receipt_v1 denied{},empty{};
+            CHECK(quantapdf_native_execute_page_v1(&attempt,&denied,&out)==QUANTAPDF_ERROR_NOMEM);
+            CHECK(zero_bitmap(out) && std::memcmp(&denied,&empty,sizeof(empty))==0 &&
+                  fault.failures==1u && fault.attempts==fail);
+        }
+        plan.malloc_fault={};
+        plan.limits.max_edges=receipt.compiled_edges-1u;
+        CHECK(quantapdf_native_execute_page_v1(&plan,nullptr,&out)==QUANTAPDF_ERROR_UNSUPPORTED && zero_bitmap(out));
+        ++plan.limits.max_edges;
+        CHECK(quantapdf_native_execute_page_v1(&plan,nullptr,&out)==QUANTAPDF_OK);
+        quantapdf_ir_raster_image_dispose(&out);
+    }
+    quantapdf_ir_dispose(&ir);
+    return EXIT_SUCCESS;
+}
+
+static int text_mode_contracts(const quantapdf_qpdf_page_limits& limits)
+{
+    CHECK(stroke_word_contracts(limits)==EXIT_SUCCESS);
+    auto pdf=QPDF::create();
+    const auto font=native_ttf_fixture();
+    pdf->processMemoryFile("Text clip ownership",font.data(),font.size());
+    auto page=pdf->getAllPages().front();
+    page.getKey("/Resources").replaceKey("/ExtGState",
+        QPDFObjectHandle::parse("<< /Fade << /CA .5 >> >>"));
+    page.replaceKey("/Contents",pdf->newStream(
+        "/Fade gs BT /F 24 Tf 6 Tr 12 20 Td <002d> Tj 7 Tr <004a> Tj ET "
+        "BT 12 20 Td <002d> Tj ET 0 0 128 64 re f"));
+    const auto bytes=native_form_fixture::write(*pdf);
+    quantapdf_qpdf_document *document=nullptr;
+    CHECK(quantapdf_qpdf_open_memory(reinterpret_cast<const unsigned char*>(bytes.data()),
+        bytes.size(),"",&document)==QUANTAPDF_OK);
+    std::unique_ptr<quantapdf_qpdf_document,decltype(&quantapdf_qpdf_close)> owner(document,quantapdf_qpdf_close);
+    quantapdf_ir ir{};
+    const auto read=[&]() {
+        std::memset(&ir,0xa5,sizeof(ir));
+        return quantapdf_qpdf_page_to_ir(owner.get(),0u,&limits,&ir);
+    };
+    track_c_allocation=true;c_allocations=0u;
+    const auto status=read();
+    track_c_allocation=false;
+    const auto allocations=c_allocations;
+    CHECK(status==QUANTAPDF_OK && allocations>0u && ir.operation_count==3u && ir.resources.clip_count==3u);
+    CHECK(ir.operations[0].knockout_count==2u && ir.operations[1].knockout_count==0u &&
+          ir.operations[2].knockout_count==0u);
+    CHECK(ir.resources.clips[0].kind==QUANTAPDF_COMPOSER_CLIP_TEXT_INTERNAL &&
+          ir.resources.clips[1].kind==QUANTAPDF_COMPOSER_CLIP_TEXT_INTERNAL &&
+          ir.resources.clips[2].kind==QUANTAPDF_COMPOSER_CLIP_INTERSECTION_INTERNAL);
+    quantapdf_ir_dispose(&ir);
+    // The first ET transfers its commands into a growing clip registry.
+    target=9u;observed=0u;faults=0u;
+    CHECK(read()==QUANTAPDF_ERROR_NOMEM && cleared(ir));
+    CHECK(observed==9u && faults==1u && !armed);
+    for(size_t fail=1u;fail<=allocations;++fail) {
+        track_c_allocation=true;c_fail_index=fail;c_allocations=0u;c_faults=0u;
+        const auto denied=read();
+        track_c_allocation=false;c_fail_index=0u;
+        CHECK(denied==QUANTAPDF_ERROR_NOMEM && cleared(ir) && c_faults==1u && c_allocations==fail);
+    }
+    CHECK(read()==QUANTAPDF_OK);
+    owner.reset();
+    const quantapdf_ir_raster_scoped_mixed_v5_limits budget={8192u,3u,4096u,8000000u,1u,8192u};
+    quantapdf_native_page_device device{};device.dpi=72.0f;
+    quantapdf_native_prepared_page_v1 plan{};
+    CHECK(quantapdf_native_prepare_page_v1(&ir,&budget,&device,&plan)==QUANTAPDF_OK);
+    m2a_malloc_fault_state baseline{};
+    plan.malloc_fault={&baseline,m2a_malloc_fault_callback};
+    quantapdf_native_execution_receipt_v1 receipt{};
+    quantapdf_ir_raster_image out{};
+    CHECK(quantapdf_native_execute_page_v1(&plan,&receipt,&out)==QUANTAPDF_OK);
+    CHECK(baseline.attempts>0u && receipt.peak_live_bytes<=plan.resource_limits.max_live_bytes);
+    CHECK(out.size==8192u*4u && out.pixels[(32u*128u+15u)*4u]==0u &&
+          out.pixels[(32u*128u+31u)*4u]==255u);
+    quantapdf_ir_raster_image_dispose(&out);
+    for(size_t fail=1u;fail<=baseline.attempts;++fail) {
+        m2a_malloc_fault_state fault{};fault.fail_on=fail;
+        auto attempt=plan;attempt.malloc_fault={&fault,m2a_malloc_fault_callback};
+        quantapdf_native_execution_receipt_v1 denied{},empty{};
+        std::memset(&out,0xa5,sizeof(out));
+        CHECK(quantapdf_native_execute_page_v1(&attempt,&denied,&out)==QUANTAPDF_ERROR_NOMEM);
+        CHECK(zero_bitmap(out) && std::memcmp(&denied,&empty,sizeof(empty))==0 &&
+              fault.failures==1u && fault.attempts==fail);
+    }
+    plan.malloc_fault={};
+    plan.resource_limits.max_live_bytes=receipt.peak_live_bytes-1u;
+    CHECK(quantapdf_native_execute_page_v1(&plan,nullptr,&out)==QUANTAPDF_ERROR_UNSUPPORTED && zero_bitmap(out));
+    ++plan.resource_limits.max_live_bytes;
+    CHECK(receipt.charged_sample_work>0u);
+    plan.limits.max_sample_tests=receipt.charged_sample_work-1u;
+    CHECK(quantapdf_native_execute_page_v1(&plan,nullptr,&out)==QUANTAPDF_ERROR_UNSUPPORTED && zero_bitmap(out));
+    ++plan.limits.max_sample_tests;
+    CHECK(quantapdf_native_execute_page_v1(&plan,nullptr,&out)==QUANTAPDF_OK);
+    quantapdf_ir_dispose(&ir);
+    CHECK(cleared(ir) && out.pixels[(32u*128u+15u)*4u]==0u);
+    quantapdf_ir_raster_image_dispose(&out);
+    return EXIT_SUCCESS;
+}
+
+static int repeated_glyphs(quantapdf_qpdf_page_limits limits,bool grid,unsigned pairs=48u)
+{
+    std::string content="BT /F 1 Tf <";
+    for(unsigned i=0u;i<pairs;++i)content+=grid?"498140":"0051002d";
+    content+="> Tj ET";
+    std::string bytes;
+    if(grid)bytes=native_cjk::original(native_cjk::encoding+"1 begincidchar <49> 8 endcidchar ",content);
+    else {
+        const auto base=native_ttf_fixture();
+        auto pdf=QPDF::create();
+        pdf->processMemoryFile("repeated glyphs",base.data(),base.size());
+        auto page=pdf->getAllPages().front();
+        page.replaceKey("/Contents",pdf->newStream(content));
+        bytes=native_form_fixture::write(*pdf);
+    }
+    quantapdf_qpdf_document *document=nullptr;
+    CHECK(quantapdf_qpdf_open_memory(reinterpret_cast<const unsigned char*>(bytes.data()),
+        bytes.size(),"",&document)==QUANTAPDF_OK);
+    std::unique_ptr<quantapdf_qpdf_document,decltype(&quantapdf_qpdf_close)> owner(document,quantapdf_qpdf_close);
+    // Independent projections of one document never share a font cache.
+    for(int i=0;i<2;++i) {
+        quantapdf_ir ir{};
+        glyph_decodes=0u;
+        const auto status=quantapdf_qpdf_page_to_ir(owner.get(),0u,&limits,&ir);
+        CHECK(glyph_decodes==(grid?1u:2u));
+        // Each 中 still costs 5 rectangles of 6 commands, even on a hit.
+        if(grid && pairs*60u*sizeof(quantapdf_composer_path_command)>4u*1024u*1024u) {
+            CHECK(status==QUANTAPDF_ERROR_UNSUPPORTED && cleared(ir));
+            continue;
+        }
+        CHECK(status==QUANTAPDF_OK && ir.operation_count==1u);
+        const auto& text=ir.operations[0].value.text_outlines;
+        CHECK(text.glyph_count==2u*pairs);
+        if(grid) {
+            CHECK(text.glyphs[0].command_count==30u && text.glyphs[1].command_count==30u);
+            CHECK(text.glyphs[1].commands[0].point1.x-text.glyphs[0].commands[0].point1.x==1.5);
+            CHECK(text.glyphs[2].commands[0].point1.x-text.glyphs[1].commands[0].point1.x==1.0);
+        }
+        quantapdf_ir_dispose(&ir);
+    }
+    return EXIT_SUCCESS;
+}
+
+static int full_outline_cache(quantapdf_qpdf_page_limits limits)
+{
+    // Fill the point budget with a single square. Repeated on-curve points
+    // consume storage without spending the page's entire command budget.
+    const auto base=native_cjk::original(native_cjk::encoding,"BT /F 16 Tf <814148488141> Tj ET");
+    auto pdf=QPDF::create();
+    pdf->processMemoryFile("dense square",base.data(),base.size());
+    auto page=pdf->getAllPages().front();
+    auto descriptor=page.getKey("/Resources").getKey("/Font").getKey("/F")
+        .getKey("/DescendantFonts").getArrayItem(0).getKey("/FontDescriptor");
+    const auto raw=descriptor.getKey("/FontFile2").getStreamData(qpdf_dl_generalized);
+    std::string program(reinterpret_cast<const char*>(raw->getBuffer()),raw->getSize());
+    const auto u16=[&](size_t at){return (unsigned char)program.at(at)*256u+(unsigned char)program.at(at+1u);};
+    size_t loca=0u,glyf=0u;
+    for(unsigned i=0u;i<u16(4u);++i) {
+        const size_t at=12u+16u*i,offset=u16(at+8u)*65536u+u16(at+10u);
+        if(program.compare(at,4u,"loca")==0)loca=offset;
+        if(program.compare(at,4u,"glyf")==0)glyf=offset;
+    }
+    CHECK(loca && glyf);
+    const size_t begin=glyf+2u*u16(loca+2u),end=glyf+2u*u16(loca+4u);
+    std::string square("\0\1\0\0\0\0\4\0\4\0\x1f\xff\0\0",14u);
+    // 8,189 copies of (0,0), then (0,1024), (1024,1024), (1024,0).
+    for(unsigned n=8189u;n;) {
+        const unsigned count=std::min(n,256u);
+        square.push_back(char(0x39));square.push_back(char(count-1u));
+        n-=count;
+    }
+    square.append("\x11\x21\x11\4\0\4\0\xfc\0",9u);
+    CHECK(end>begin && end-begin>=square.size());
+    square.resize(end-begin,'\0');
+    program.replace(begin,square.size(),square);
+    auto stream=pdf->newStream(program);
+    stream.getDict().replaceKey("/Length1",Obj::newInteger(static_cast<long long>(program.size())));
+    descriptor.replaceKey("/FontFile2",stream);
+    const auto bytes=native_form_fixture::write(*pdf);
+    quantapdf_qpdf_document *document=nullptr;
+    CHECK(quantapdf_qpdf_open_memory(reinterpret_cast<const unsigned char*>(bytes.data()),
+        bytes.size(),"",&document)==QUANTAPDF_OK);
+    std::unique_ptr<quantapdf_qpdf_document,decltype(&quantapdf_qpdf_close)> owner(document,quantapdf_qpdf_close);
+    quantapdf_ir ir{};
+    glyph_decodes=0u;
+    CHECK(quantapdf_qpdf_page_to_ir(owner.get(),0u,&limits,&ir)==QUANTAPDF_OK);
+    owner.reset();
+    // The square is retained. Both H occurrences decode into temporary storage.
+    CHECK(glyph_decodes==3u && ir.operation_count==1u);
+    const auto& text=ir.operations[0].value.text_outlines;
+    CHECK(text.glyph_count==4u);
+    const auto* glyphs=text.glyphs;
+    CHECK(glyphs[0].command_count==6u && glyphs[3].command_count==6u);
+    CHECK(glyphs[1].command_count==18u && glyphs[2].command_count==18u);
+    CHECK(glyphs[0].commands[0].point1.x==0 && glyphs[3].commands[0].point1.x==32);
+    CHECK(glyphs[1].commands[0].point1.x==17 && glyphs[2].commands[0].point1.x==25);
+    quantapdf_ir_dispose(&ir);
+    return EXIT_SUCCESS;
+}
+
+static int cmap_source_contracts(quantapdf_qpdf_page_limits limits)
+{
+    {
+        const auto bytes=native_cjk::named_grid("160 /A 72 /gridMiddle");
+        quantapdf_qpdf_document *document=nullptr;
+        CHECK(quantapdf_qpdf_open_memory(reinterpret_cast<const unsigned char*>(bytes.data()),
+            bytes.size(),"",&document)==QUANTAPDF_OK);
+        std::unique_ptr<quantapdf_qpdf_document,decltype(&quantapdf_qpdf_close)> owner(document,quantapdf_qpdf_close);
+        quantapdf_ir ir{};
+        for(unsigned phase:{19u,20u}) {
+            // Fail a Differences entry, then the temporary post name views.
+            target=phase;observed=0u;faults=0u;
+            std::memset(&ir,0xa5,sizeof(ir));
+            CHECK(quantapdf_qpdf_page_to_ir(owner.get(),0u,&limits,&ir)==QUANTAPDF_ERROR_NOMEM);
+            CHECK(observed==phase && faults==1u && !armed && cleared(ir));
+        }
+        CHECK(quantapdf_qpdf_page_to_ir(owner.get(),0u,&limits,&ir)==QUANTAPDF_OK);
+        owner.reset();
+        CHECK(ir.operation_count==1u && ir.operations[0].value.text_outlines.glyph_count==3u);
+        CHECK(ir.operations[0].value.text_outlines.glyphs[2].commands[0].point1.x==31.0);
+        quantapdf_ir_dispose(&ir);
+    }
+    CHECK(full_outline_cache(limits)==EXIT_SUCCESS);
+    CHECK(repeated_glyphs(limits,true)==EXIT_SUCCESS);
+    CHECK(repeated_glyphs(limits,false)==EXIT_SUCCESS);
+    CHECK(repeated_glyphs(limits,true,68u)==EXIT_SUCCESS);
+    CHECK(repeated_glyphs(limits,true,69u)==EXIT_SUCCESS);
+    constexpr unsigned max_pairs=4u*1024u*1024u/(60u*sizeof(quantapdf_composer_path_command));
+    CHECK(repeated_glyphs(limits,true,max_pairs)==EXIT_SUCCESS);
+    CHECK(repeated_glyphs(limits,true,max_pairs+1u)==EXIT_SUCCESS);
+    const auto bytes=native_cjk::inherited(false,"0 0 1 1 re f "+native_cjk::show);
+    quantapdf_qpdf_document *document=nullptr;
+    CHECK(quantapdf_qpdf_open_memory(reinterpret_cast<const unsigned char*>(bytes.data()),
+        bytes.size(),"",&document)==QUANTAPDF_OK);
+    std::unique_ptr<quantapdf_qpdf_document,decltype(&quantapdf_qpdf_close)> owner(document,quantapdf_qpdf_close);
+    quantapdf_ir ir{};
+    const auto read=[&]() {
+        std::memset(&ir,0xa5,sizeof(ir));
+        return quantapdf_qpdf_page_to_ir(owner.get(),0u,&limits,&ir);
+    };
+    // Fail the child and parent CMaps, outline read and cache insertion
+    // in turn after an earlier path was staged.
+    for(unsigned phase:{16u,21u,17u,18u}) {
+        target=phase;observed=0u;faults=0u;
+        CHECK(read()==QUANTAPDF_ERROR_NOMEM && cleared(ir));
+        CHECK(observed==phase && faults==1u && !armed);
+    }
+    limits.max_operations=1u;
+    CHECK(read()==QUANTAPDF_ERROR_UNSUPPORTED && cleared(ir));
+    limits.max_operations=2u;
+    track_c_allocation=true;c_allocations=0u;
+    const auto status=read();
+    track_c_allocation=false;
+    const auto allocations=c_allocations;
+    CHECK(status==QUANTAPDF_OK && allocations>0u && ir.operation_count==2u);
+    quantapdf_ir_dispose(&ir);
+    for(size_t fail=1u;fail<=allocations;++fail) {
+        track_c_allocation=true;c_fail_index=fail;c_allocations=0u;c_faults=0u;
+        const auto denied=read();
+        track_c_allocation=false;c_fail_index=0u;
+        CHECK(denied==QUANTAPDF_ERROR_NOMEM && cleared(ir) && c_faults==1u);
+    }
+    CHECK(read()==QUANTAPDF_OK);
+    owner.reset();
+    const auto& text=ir.operations[1].value.text_outlines;
+    CHECK(text.glyph_count==5u && text.glyphs[1].command_count>0u);
+    CHECK(text.glyphs[1].commands[0].point1.x==15.0);
+    quantapdf_ir_dispose(&ir);
+    return EXIT_SUCCESS;
+}
+
+static int form_source_contracts(quantapdf_qpdf_page_limits limits,bool inline_images=false)
+{
+    const std::string page="/Tile Do 1 0 0 1 5 0 cm /Tile Do";
+    const std::string tile=inline_images
+        ? "q 4 0 0 2 0 0 cm BI /W 2 /H 1 /CS [/I /RGB 1 <ff000000ff00>] /BPC 1 ID @ EI Q"
+        : "q 0 0 3 3 re f Q";
+    const auto bytes=native_form_fixture::simple(page,tile);
+    quantapdf_qpdf_document *document=nullptr;
+    CHECK(quantapdf_qpdf_open_memory(reinterpret_cast<const unsigned char*>(bytes.data()),
+        bytes.size(),"",&document)==QUANTAPDF_OK);
+    std::unique_ptr<quantapdf_qpdf_document,decltype(&quantapdf_qpdf_close)> owner(document,quantapdf_qpdf_close);
+    quantapdf_ir ir{};
+    const auto read=[&](const quantapdf_qpdf_page_limits& caps) {
+        std::memset(&ir,0xa5,sizeof(ir));
+        return quantapdf_qpdf_page_to_ir(owner.get(),0u,&caps,&ir);
+    };
+    limits.max_content_bytes=page.size()+2u*tile.size();
+    limits.max_operations=2u;
+    if(inline_images) {
+        limits.max_source_pixels=4u;
+        limits.max_drawn_pixels=16u;
+    }
+    track_c_allocation=true;c_allocations=0u;
+    const auto status=read(limits);
+    track_c_allocation=false;
+    const auto allocations=c_allocations;
+    CHECK(status==QUANTAPDF_OK && allocations>0u && ir.operation_count==2u && ir.resources.clip_count==2u);
+    quantapdf_ir_dispose(&ir);
+    for(unsigned quota=0u;quota<(inline_images?4u:2u);++quota) {
+        auto short_limit=limits;
+        if(quota==0u)--short_limit.max_content_bytes;
+        if(quota==1u)--short_limit.max_operations;
+        if(quota==2u)--short_limit.max_source_pixels;
+        if(quota==3u)--short_limit.max_drawn_pixels;
+        CHECK(read(short_limit)==QUANTAPDF_ERROR_UNSUPPORTED && cleared(ir));
+    }
+    const std::array<unsigned,4> phases=inline_images?std::array<unsigned,4>{1u,2u,9u,14u}
+                                                    :std::array<unsigned,4>{8u,9u,11u,12u};
+    for(unsigned phase:phases) {
+        target=phase;observed=0u;faults=0u;
+        CHECK(read(limits)==QUANTAPDF_ERROR_NOMEM && cleared(ir));
+        CHECK(observed==phase && faults==1u && !armed);
+    }
+    for(size_t fail=1u;fail<=allocations;++fail) {
+        track_c_allocation=true;c_fail_index=fail;c_allocations=0u;c_faults=0u;
+        const auto denied=read(limits);
+        track_c_allocation=false;c_fail_index=0u;
+        CHECK(denied==QUANTAPDF_ERROR_NOMEM && cleared(ir) && c_faults==1u);
+    }
+    CHECK(read(limits)==QUANTAPDF_OK);
+    owner.reset();
+    CHECK(ir.resources.clips[0].commands[0].point1.x==0.0 &&
+          ir.resources.clips[1].commands[0].point1.x==5.0);
+    if(inline_images) {
+        CHECK(ir.resources.image_count==2u);
+        const unsigned char expected[]={255,0,0,0,255,0};
+        for(size_t i=0u;i<2u;++i) {
+            const auto& image=ir.resources.images[i];
+            CHECK(image.size==sizeof(expected) && std::memcmp(image.data,expected,sizeof(expected))==0);
+        }
+    }
+    quantapdf_ir_dispose(&ir);
+    return EXIT_SUCCESS;
+}
+
 static int graphics_state_source_contracts(
     const quantapdf_qpdf_page_limits& defaults)
 {
@@ -5204,6 +5589,33 @@ static int graphics_state_source_contracts(
         CHECK(quantapdf_native_execute_page_v1(&prepared,nullptr,&rendered)==QUANTAPDF_OK);
         const auto expected=native_graphics_fixture::rgb(96u,clipped,images);
         CHECK(rendered.width==16u && rendered.height==12u && rendered.stride==64u && rendered.size==768u);
+        device.clip_enabled=1;
+        device.clip={-1.5f,0.0f,3.0f,3.0f};
+        device.alpha=1;
+        auto tile_budget=budget;
+        tile_budget.max_pixels=24u;
+        CHECK(quantapdf_native_prepare_page_v1(&ir,&tile_budget,&device,&prepared)==QUANTAPDF_OK);
+        m2a_malloc_fault_state tile_allocations{};
+        prepared.malloc_fault={&tile_allocations,m2a_malloc_fault_callback};
+        quantapdf_native_execution_receipt_v1 receipt{};
+        quantapdf_ir_raster_image tile{};
+        CHECK(quantapdf_native_execute_page_v1(&prepared,&receipt,&tile)==QUANTAPDF_OK &&
+              tile.width==6u && tile.height==4u && tile.size==96u && receipt.output_bytes==96u &&
+              tile_allocations.attempts!=0u);
+        for(size_t y=0;y<tile.height;++y)
+            for(size_t byte=0;byte<8u;++byte)CHECK(tile.pixels[y*tile.stride+byte]==0u);
+        quantapdf_ir_raster_image_dispose(&tile);
+        for(size_t fail=1;fail<=tile_allocations.attempts;++fail) {
+            m2a_malloc_fault_state fault{};
+            fault.fail_on=fail;
+            auto candidate=prepared;
+            candidate.malloc_fault={&fault,m2a_malloc_fault_callback};
+            std::memset(&tile,0xa5,sizeof(tile));
+            std::memset(&receipt,0xa5,sizeof(receipt));
+            CHECK(quantapdf_native_execute_page_v1(&candidate,&receipt,&tile)==QUANTAPDF_ERROR_NOMEM &&
+                  zero_bitmap(tile) && receipt.output_bytes==0u && fault.failures==1u);
+        }
+        CHECK(ir.pages[0].suppress_background==0);
         quantapdf_ir_dispose(&ir);CHECK(cleared(ir));
         for(size_t pixel=0u;pixel<192u;++pixel) {
             CHECK(std::memcmp(rendered.pixels+4u*pixel,expected.data()+3u*pixel,3u)==0 &&
@@ -5406,15 +5818,18 @@ static int ordered_text_source_contracts(const quantapdf_qpdf_page_limits& defau
         quantapdf_native_compiled_page_dispose_v1(&compiled);quantapdf_ir_dispose(&ir);CHECK(cleared(ir));
         CHECK(equal(output));quantapdf_ir_raster_image_dispose(&output);CHECK(zero_bitmap(output));
     }
-    for(size_t glyphs:{682u,683u}) {
+    // Each closed four-point contour emits six commands. Check the former
+    // count boundary as well as the largest run that fits the byte budget.
+    constexpr size_t max_glyphs=4u*1024u*1024u/(6u*sizeof(quantapdf_composer_path_command));
+    for(size_t glyphs:{size_t(682),size_t(683),max_glyphs,max_glyphs+1u}) {
         const auto sample=native_ordered_text::create(glyphs,3,false);quantapdf_ir ir{};
         auto caps=defaults;caps.max_operations=1u;
         const auto error=native_test_page_ir(reinterpret_cast<const unsigned char*>(sample.bytes.data()),sample.bytes.size(),&caps,1u,&ir);
-        CHECK(error==(glyphs==682u?QUANTAPDF_OK:QUANTAPDF_ERROR_UNSUPPORTED));
-        if(glyphs==682u)CHECK(ir.operations[0].value.text_outlines.glyph_count==glyphs);else CHECK(cleared(ir));
+        CHECK(error==(glyphs<=max_glyphs?QUANTAPDF_OK:QUANTAPDF_ERROR_UNSUPPORTED));
+        if(glyphs<=max_glyphs)CHECK(ir.operations[0].value.text_outlines.glyph_count==glyphs);else CHECK(cleared(ir));
         quantapdf_ir_dispose(&ir);++quotas;
     }
-    // Fill prefixes no longer consume the 4096-command glyph quota.
+    // Fill prefixes do not consume the glyph payload quota.
     // Cross that old boundary and retain every paint in source order.
     for(size_t count:{819u,820u,821u}) {
         auto sample=native_ordered_text::create(count,2,false);quantapdf_ir ir{};
@@ -5859,6 +6274,14 @@ int main(int argc,char **argv)
         return ordered_paints_source_contracts(limits);
     if(argc==2 && std::strcmp(argv[1],"--graphics-state")==0)
         return graphics_state_source_contracts(limits);
+    if(argc==2 && std::strcmp(argv[1],"--form-xobjects")==0)
+        return form_source_contracts(limits);
+    if(argc==2 && std::strcmp(argv[1],"--inline-images")==0)
+        return form_source_contracts(limits,true);
+    if(argc==2 && std::strcmp(argv[1],"--text-modes")==0)
+        return text_mode_contracts(limits);
+    if(argc==2 && std::strcmp(argv[1],"--cjk")==0)
+        return cmap_source_contracts(limits);
     if(argc==2 && std::strcmp(argv[1],"--content-streams")==0)
         return content_stream_source_contracts(limits);
     /* The production master #2307 sanitizer RED was CTest's 40-second
@@ -5949,13 +6372,13 @@ int main(int argc,char **argv)
     /* Full C-owned materialization failure matrix. Each profile takes
      * a DIFFERENT accepted Source V10 publish/rollback path, with both
      * small and large quarter UserUnit and first/third selected leaf. */
-    const size_t minimum_allocations[]={1u,3u,4u,7u,8u};
-    for(int kind=0;kind<=4;++kind)
+    const size_t minimum_allocations[]={1u,3u,4u,7u,8u,10u};
+    for(int kind=0;kind<=5;++kind)
     for(int quarters:{2,16})
     for(size_t selected_index:{0u,2u}) {
         const std::string original=
             original_pdf_variant(kind,quarters,selected_index);
-        const size_t expected_ops=kind==0?0u:kind==4?2u:1u;
+        const size_t expected_ops=kind==0?0u:kind>=4?size_t(kind-2):1u;
         const size_t expected_images=kind>=2?1u:0u;
         const size_t expected_clips=kind>=3?1u:0u;
         const float physical_width=(float)(6*quarters);
@@ -5966,7 +6389,14 @@ int main(int argc,char **argv)
                 ir.pages[0].height_points==physical_height &&
                 ir.operation_count==expected_ops &&
                 ir.resources.image_count==expected_images &&
-                ir.resources.clip_count==expected_clips;
+                ir.resources.clip_count==expected_clips &&
+                (kind!=5 || (ir.operations[1].value.path.options.fill==1 &&
+                    ir.operations[1].value.path.dash_lengths==nullptr &&
+                    ir.operations[2].value.path.options.stroke==1 &&
+                    ir.operations[2].value.path.dash_count==2u &&
+                    ir.operations[2].value.path.dash_lengths[0]==3.0f &&
+                    ir.operations[2].value.path.dash_lengths[1]==1.0f &&
+                    ir.operations[2].value.path.dash_phase==0.5f));
         };
         size_t expected_allocations=0u;
         {

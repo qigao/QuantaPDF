@@ -291,7 +291,7 @@ inline original create(options opt,bool encrypted,int invalid=0)
     if(invalid==1)content+="Q ";
     if(invalid==2)content+="/Missing Do ";
     if(invalid==3)content+="2 2 m BT ET ";
-    if(invalid==4)content+="BT 1 Tr ET ";
+    if(invalid==4)content+="BT /Span MP ET ";
     if(invalid==5)content+="0 0 1 1 re W f ";
     if(invalid==6)content+="q 1 2 2 4 1 1 cm /I Do Q ";
     if(invalid==7)content+="q 0 0 0 0 1 1 cm /I Do Q ";

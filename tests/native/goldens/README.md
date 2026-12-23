@@ -61,10 +61,36 @@ composite é and physical page fringe. Reproduce offline with fontTools:
 python tools/qualification/native_ttf_reference.py --output-dir /tmp/ttf-reference
 ```
 
-The tool pins the existing Roboto fixture SHA-256 and uses 60-digit Decimal
-quadratic roots. CI compares complete public RGB and native RGBA images;
+The tool pins the existing Roboto fixture SHA-256 and uses 60- or 80-digit
+Decimal quadratic roots. CI compares complete public RGB and native RGBA images.
 fontTools is not a production or CI runtime dependency. See
 `docs/conformance/native-truetype-text-m0.md` for scope and failure gates.
+
+The compressed `shear`, `negative` and `affine` images cover a 0.1 shear,
+a negative font size and a scaled, raised `TJ` run. The last case projects
+the original Roboto points through the combined matrix
+`[.85 .265625 .25 1.0625 30 22]`. These cases round projected PDF user
+coordinates once to binary64 before flipping Y. Two 72-DPI samples on the
+decimal shear edge depend on that rounding. The `affine-alpha` reference
+composites each glyph on transparent black, including overlap. The eleven
+compressed files match byte for byte at both Decimal precisions.
+
+```sh
+python tools/qualification/native_ttf_reference.py --case shear --case negative --case affine --compress --output-dir /tmp/ttf-reference
+python tools/qualification/native_ttf_reference.py --case affine --dpi 96 --rotation 90 --compress --output-dir /tmp/ttf-reference
+python tools/qualification/native_ttf_reference.py --case affine-alpha --dpi 72 --compress --output-dir /tmp/ttf-reference
+```
+
+The two clipping references combine all original glyph contours into one
+nonzero winding path before sampling. Compared with painting the glyphs
+individually, seven pixels change in each image. Two of those pixels lie
+inside the 20×24 transparent region checked at 72 DPI. Both files agree
+at 60 and 80 Decimal digits.
+
+```sh
+python tools/qualification/native_ttf_reference.py --case affine-clip --dpi 96 --rotation 90 --compress --output-dir /tmp/ttf-reference
+python tools/qualification/native_ttf_reference.py --case affine-clip-alpha --dpi 72 --compress --output-dir /tmp/ttf-reference
+```
 
 `roboto-hello-{72,144}-m0-rotate{90,180,270}.rgba.z` and
 `roboto-hello-96-m0-rotate90.rgba.z` cover original page `/Rotate`.

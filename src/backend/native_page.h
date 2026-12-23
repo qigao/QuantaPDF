@@ -17,7 +17,10 @@ typedef struct quantapdf_native_page_device {
     int clip_enabled;
     int alpha;
     int thumbnail;
+    quantapdf_rect clip;
 } quantapdf_native_page_device;
+extern const quantapdf_native_page_limits quantapdf_native_default_limits;
+
 #ifdef __cplusplus
 }
 #endif

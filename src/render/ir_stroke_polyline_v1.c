@@ -10,6 +10,9 @@
 #define QP_STROKE_COORD 1000000.0
 #define QP_DASH_ITEMS 64u
 #define QP_DASH_WORK 65536u
+#define QP_DASH_BISECTIONS 48u
+#define QP_DASH_LENGTH_ERROR (1.0/512.0)
+#define QP_DASH_RELATIVE_ERROR (1.0/64.0)
 #define QP_ARC_SEGMENTS 512u
 #define QP_ARC_CHORD_ERROR (1.0/64.0)
 #define QP_ARC_FLOAT_ERROR (1.0/128.0)
@@ -22,10 +25,11 @@ typedef struct stroke_point { double x, y; } stroke_point;
 typedef struct stroke_builder {
     quantapdf_composer_path_command *commands;
     size_t count, edges, max_edges, dash_work, curve_work, curve_segments;
-    int curve_mode;
+    size_t curve_count;
     const quantapdf_composer_path_operation *source;
-    double dash_period, arc_scale;
+    double dash_period, dash_error, arc_scale;
     const quantapdf_composer_path_options *options;
+    const quantapdf_affine_transform *hairline_map;
 } stroke_builder;
 
 static int valid_point(stroke_point p)
@@ -45,7 +49,7 @@ static quantapdf_status polygon(stroke_builder *b, stroke_point *p, size_t n)
         n + 1u > QP_STROKE_COMMANDS - b->count)
         return QUANTAPDF_ERROR_UNSUPPORTED;
     for (size_t i = 0; i < n; ++i) {
-        if (!valid_point(p[i]) || (b->curve_mode &&
+        if (!valid_point(p[i]) || (b->curve_count &&
             hypot((double)(float)p[i].x-p[i].x,(double)(float)p[i].y-p[i].y)*b->arc_scale>QP_ARC_FLOAT_ERROR))
             return QUANTAPDF_ERROR_UNSUPPORTED;
         /* The Composer path boundary stores floats. Check that the emitted
@@ -66,6 +70,11 @@ static quantapdf_status polygon(stroke_builder *b, stroke_point *p, size_t n)
     b->edges += n;
     return QUANTAPDF_OK;
 }
+static int default_transform(const quantapdf_affine_transform *t)
+{
+    return t->a==0 && t->b==0 && t->c==0 && t->d==0 && t->e==0 && t->f==0;
+}
+
 /* Frobenius norm bounds all linear magnification, including shear and the
  * final FIT grid. Translation does not amplify chord/float error. */
 static double arc_scale(const quantapdf_composer_path_options *o,const double *device)
@@ -73,8 +82,7 @@ static double arc_scale(const quantapdf_composer_path_options *o,const double *d
     double a=1,b=0,c=0,d=1;
     {
         const quantapdf_affine_transform *t=&o->transform;
-        int zero=t->a==0 && t->b==0 && t->c==0 && t->d==0 && t->e==0 && t->f==0;
-        if(!zero) {
+        if(!default_transform(t)) {
             if(!isfinite(t->e) || !isfinite(t->f) || fabs(t->e)>QP_STROKE_COORD || fabs(t->f)>QP_STROKE_COORD) return 0;
             a=t->a; b=t->b; c=t->c; d=t->d;
         }
@@ -199,87 +207,6 @@ static quantapdf_status dash_cap(stroke_builder *b,stroke_point at,
     p[3]=(stroke_point){at.x+u.y*hw,at.y-u.x*hw};
     return polygon(b,p,4u);
 }
-/* Zero on entries are real dash fragments. Their two caps use the underlying
- * segment direction; zero gaps still separate adjacent painted fragments.
- * Charge every transition even when butt caps emit no geometry. */
-static quantapdf_status dash_zeros(stroke_builder *b,stroke_point at,
-    stroke_point u,size_t logical,size_t *index,double *remain)
-{
-    const quantapdf_composer_path_operation *src=b->source;
-    while(*remain==0.0) {
-        quantapdf_status status;
-        if(++b->dash_work>QP_DASH_WORK) return QUANTAPDF_ERROR_UNSUPPORTED;
-        if(*index%2u==0u) {
-            status=dash_cap(b,at,u,1); if(status!=QUANTAPDF_OK) return status;
-            status=dash_cap(b,at,u,0); if(status!=QUANTAPDF_OK) return status;
-        }
-        *index=(*index+1u)%logical;
-        *remain=src->dash_lengths[*index%src->dash_count];
-    }
-    return QUANTAPDF_OK;
-}
-static quantapdf_status dashed_subpath(stroke_builder *b,stroke_point *p,
-    size_t n,int closed)
-{
-    const quantapdf_composer_path_operation *src=b->source;
-    size_t logical=src->dash_count*(src->dash_count%2u ? 2u : 1u), index=0u;
-    double phase=fmod((double)src->dash_phase,b->dash_period), remain;
-    int active=0,tail_on=0;
-    stroke_point last_u={0,0};
-    quantapdf_status status;
-    size_t segments=closed ? n : n-1u;
-    /* Odd arrays repeat twice before their on/off state repeats. */
-    while(phase>0.0 && phase >= src->dash_lengths[index%src->dash_count]) {
-        if(++b->dash_work>QP_DASH_WORK) return QUANTAPDF_ERROR_UNSUPPORTED;
-        phase-=src->dash_lengths[index%src->dash_count]; index=(index+1u)%logical;
-    }
-    remain=(double)src->dash_lengths[index%src->dash_count]-phase;
-    for(size_t i=0;i<segments;++i) {
-        stroke_point a=p[i],z=p[(i+1u)%n],u;
-        double length=hypot(z.x-a.x,z.y-a.y), distance=0.0;
-        if(!direction(a,z,&u)) return QUANTAPDF_ERROR_UNSUPPORTED;
-        last_u=u;
-        if(active) {
-            status=join(b,p[i-1u],a,z); if(status!=QUANTAPDF_OK) return status;
-        }
-        while(distance < length) {
-            stroke_point begin=distance==0.0 ? a : (stroke_point){a.x+u.x*distance,a.y+u.y*distance};
-            status=dash_zeros(b,begin,u,logical,&index,&remain);
-            if(status!=QUANTAPDF_OK) return status;
-            double available=length-distance;
-            int boundary=remain<=available, end=remain>=available;
-            double take=boundary ? remain : available;
-            double next=end ? length : distance+take;
-            stroke_point finish=end ? z : (stroke_point){a.x+u.x*next,a.y+u.y*next};
-            int on=index%2u==0u, final=end && i+1u==segments;
-            if(++b->dash_work>QP_DASH_WORK || !(next>distance)) return QUANTAPDF_ERROR_UNSUPPORTED;
-            if(on) {
-                if(!active) {
-                    status=dash_cap(b,begin,u,1); if(status!=QUANTAPDF_OK) return status;
-                }
-                status=segment(b,begin,finish,0,0); if(status!=QUANTAPDF_OK) return status;
-                active=1;
-                if(boundary && !final) {
-                    status=dash_cap(b,finish,u,0); if(status!=QUANTAPDF_OK) return status;
-                    active=0;
-                }
-            }
-            if(final) tail_on=on;
-            distance=next;
-            if(boundary) {
-                index=(index+1u)%logical;
-                remain=src->dash_lengths[index%src->dash_count];
-            } else remain-=take;
-        }
-    }
-    /* Do not join the first and last dash merely because their endpoint
-     * coordinates coincide. The dash generator produces open fragments. */
-    stroke_point end=closed ? p[0] : p[n-1u];
-    if(tail_on) { status=dash_cap(b,end,last_u,0); if(status!=QUANTAPDF_OK) return status; }
-    /* A new zero dash at the terminal distance is outside the traversed
-     * half-open path interval. Do not synthesize another endpoint fragment. */
-    return QUANTAPDF_OK;
-}
 static quantapdf_status zero_length_subpath(stroke_builder *b,stroke_point at)
 {
     quantapdf_status status;
@@ -301,23 +228,9 @@ static quantapdf_status zero_length_subpath(stroke_builder *b,stroke_point at)
 static quantapdf_status subpath(stroke_builder *b,stroke_point *p,size_t n,int closed)
 {
     quantapdf_status status;
-    /* Only a final exact A→B→A→CLOSE is the same centerline trace as
-     * A→B→CLOSE: the reverse is already the implicit closing edge.
-     * A finite miter limit bevels the exact 180-degree cusp. Keep dashed
-     * reversals and all other authored returns out. */
-    if(closed && n==3u && same_point(p[0],p[2]) &&
-        !same_point(p[0],p[1])) {
-        if(b->source->dash_count!=0u ||
-            (b->options->line_join!=QUANTAPDF_COMPOSER_LINE_JOIN_MITER &&
-             b->options->line_join!=QUANTAPDF_COMPOSER_LINE_JOIN_BEVEL &&
-             b->options->line_join!=QUANTAPDF_COMPOSER_LINE_JOIN_ROUND))
-            return QUANTAPDF_ERROR_UNSUPPORTED;
-        n=2u;
-    }
     if (closed && n > 1u && same_point(p[0],p[n-1u])) --n;
     /* Closing a single-point linear subpath still counts as a degenerate
-     * stroke, including authored coincident LINEs collapsed to that point.
-     * Dashed degenerate paths remain outside the qualified profile. */
+     * stroke, including authored coincident LINEs collapsed to that point. */
     if (closed && n==1u) return zero_length_subpath(b,p[0]);
     /* The exact terminal A→B→A open return shares one centerline strip.
      * Its start and end caps at A coincide geometrically for all three
@@ -327,12 +240,7 @@ static quantapdf_status subpath(stroke_builder *b,stroke_point *p,size_t n,int c
     if(!closed && n==3u && same_point(p[0],p[2]) &&
         !same_point(p[0],p[1])) {
         stroke_point u;
-        if(b->source->dash_count!=0u ||
-            (b->options->line_join!=QUANTAPDF_COMPOSER_LINE_JOIN_MITER &&
-             b->options->line_join!=QUANTAPDF_COMPOSER_LINE_JOIN_BEVEL &&
-             b->options->line_join!=QUANTAPDF_COMPOSER_LINE_JOIN_ROUND) ||
-            !direction(p[0],p[1],&u))
-            return QUANTAPDF_ERROR_UNSUPPORTED;
+        if(!direction(p[0],p[1],&u)) return QUANTAPDF_ERROR_UNSUPPORTED;
         status=segment(b,p[0],p[1],1,0);
         if(status!=QUANTAPDF_OK) return status;
         return b->options->line_join==QUANTAPDF_COMPOSER_LINE_JOIN_ROUND ?
@@ -341,16 +249,10 @@ static quantapdf_status subpath(stroke_builder *b,stroke_point *p,size_t n,int c
     /* A two-distinct-point closed path traces one segment in both
      * directions. With bevel joins the return adds no coverage beyond the
      * butt-ended centerline strip; with round joins each end is a bounded
-     * semicircle. Caps are irrelevant because the subpath is closed.
-     * Unknown cusp/miter and dashed semantics remain fail-closed. */
+     * semicircle. Caps are irrelevant because the subpath is closed. */
     if(closed && n==2u) {
         stroke_point u;
-        if(b->source->dash_count!=0u ||
-            (b->options->line_join!=QUANTAPDF_COMPOSER_LINE_JOIN_MITER &&
-             b->options->line_join!=QUANTAPDF_COMPOSER_LINE_JOIN_BEVEL &&
-             b->options->line_join!=QUANTAPDF_COMPOSER_LINE_JOIN_ROUND) ||
-            !direction(p[0],p[1],&u))
-            return QUANTAPDF_ERROR_UNSUPPORTED;
+        if(!direction(p[0],p[1],&u)) return QUANTAPDF_ERROR_UNSUPPORTED;
         status=segment(b,p[0],p[1],0,0);
         if(status!=QUANTAPDF_OK) return status;
         if(b->options->line_join==QUANTAPDF_COMPOSER_LINE_JOIN_ROUND) {
@@ -361,18 +263,6 @@ static quantapdf_status subpath(stroke_builder *b,stroke_point *p,size_t n,int c
         return QUANTAPDF_OK;
     }
     if (n < (closed ? 3u : 2u)) return QUANTAPDF_ERROR_UNSUPPORTED;
-    if(b->source->dash_count) {
-        /* Geometry admission is independent of which intervals happen to be
-         * off: an unqualified cusp must not disappear behind a dash gap. */
-        for(size_t i=closed ? 0u : 1u;i<(closed ? n : n-1u);++i) {
-            stroke_point u,v;
-            if(!direction(p[(i+n-1u)%n],p[i],&u) ||
-                !direction(p[i],p[(i+1u)%n],&v) ||
-                (u.x*v.y-u.y*v.x==0.0 && u.x*v.x+u.y*v.y<=0.0))
-                return QUANTAPDF_ERROR_UNSUPPORTED;
-        }
-        return dashed_subpath(b,p,n,closed);
-    }
     size_t segments=closed ? n : n-1u;
     for (size_t i=0;i<segments;++i) {
         status=segment(b,p[i],p[(i+1u)%n],!closed && i==0,!closed && i+1u==segments);
@@ -385,8 +275,21 @@ static quantapdf_status subpath(stroke_builder *b,stroke_point *p,size_t n,int c
     return QUANTAPDF_OK;
 }
 
-static stroke_point midpoint(stroke_point a,stroke_point z)
-{ return (stroke_point){(a.x+z.x)*.5,(a.y+z.y)*.5}; }
+static stroke_point interpolate(stroke_point a,stroke_point z,double t)
+{
+    return (stroke_point){a.x+(z.x-a.x)*t,a.y+(z.y-a.y)*t};
+}
+
+/* The right half may overwrite the input. */
+static void split_cubic(const stroke_point *p,double t,stroke_point *left,stroke_point *right)
+{
+    stroke_point a=interpolate(p[0],p[1],t),m=interpolate(p[1],p[2],t);
+    stroke_point z=interpolate(p[2],p[3],t);
+    stroke_point u=interpolate(a,m,t),v=interpolate(m,z,t);
+    left[0]=p[0]; left[1]=a; left[2]=u; left[3]=interpolate(u,v,t);
+    right[3]=p[3]; right[2]=z; right[1]=v; right[0]=left[3];
+}
+
 static int convex_quad(const stroke_point *p)
 {
     double sign=0;
@@ -427,13 +330,24 @@ static int curve_leaf(stroke_builder *b,const stroke_point *p,
                 hypot(p[2].x-(p[0].x+2.0*p[3].x)/3.0,p[2].y-(p[0].y+2.0*p[3].y)/3.0));
     if(slope==0.0) center=0.0; /* A monotone collinear curve is exactly a line. */
     normal=2.0*slope;
-    if(m[0]>0.0 && m[2]>0.0) {
-        stroke_point a={d[0].x/m[0],d[0].y/m[0]},z={d[2].x/m[2],d[2].y/m[2]};
+    const size_t i=m[0]>0.0 ? 0u : 1u,j=m[2]>0.0 ? 2u : 1u;
+    if(m[i]>0.0 && m[j]>0.0) {
+        stroke_point a={d[i].x/m[i],d[i].y/m[i]},z={d[j].x/m[j],d[j].y/m[j]};
         double delta=hypot(a.x-z.x,a.y-z.y);
-        double k=hypot(d[1].x-(m[0]*z.x+m[2]*a.x)/2.0,
-                       d[1].y-(m[0]*z.y+m[2]*a.y)/2.0);
         double endpoint=fmax(hypot(a.x-first.x,a.y-first.y),hypot(z.x-last.x,z.y-last.y));
-        normal=fmin(normal,delta*delta/4.0+k/fmin(m[0],m[2])+endpoint);
+        double deviation;
+        if(i==0u && j==2u) {
+            double k=hypot(d[1].x-(m[0]*z.x+m[2]*a.x)/2.0,
+                           d[1].y-(m[0]*z.y+m[2]*a.y)/2.0);
+            deviation=k/fmin(m[0],m[2]);
+        } else {
+            /* For v/y, cancel t or (1-t) from the derivative. The remaining
+             * linear blend has positive weights. Removing their variation
+             * shifts the unit-vector blend by at most the bound below. */
+            double u0=i==1u ? 2.0*m[i] : m[i],u1=j==1u ? 2.0*m[j] : m[j];
+            deviation=delta*fabs(u0-u1)/(4.0*fmin(u0,u1));
+        }
+        normal=fmin(normal,delta*delta/4.0+deviation+endpoint);
     }
     if(!isfinite(center+hw*normal) || (center+hw*normal)*b->arc_scale>QP_CURVE_ERROR) return 0;
     quad[0]=(stroke_point){p[0].x-hw*first.y,p[0].y+hw*first.x};
@@ -455,64 +369,303 @@ static quantapdf_status cubic_strip(stroke_builder *b,const stroke_point *p,
         return polygon(b,quad,4u);
     }
     if(depth>=QP_CURVE_DEPTH) return QUANTAPDF_ERROR_UNSUPPORTED;
-    stroke_point q0=midpoint(p[0],p[1]),q1=midpoint(p[1],p[2]),q2=midpoint(p[2],p[3]);
-    stroke_point r0=midpoint(q0,q1),r1=midpoint(q1,q2),at=midpoint(r0,r1),tangent;
-    if(!direction(r0,r1,&tangent)) return QUANTAPDF_ERROR_UNSUPPORTED;
-    stroke_point left[4]={p[0],q0,r0,at},right[4]={at,r1,q2,p[3]};
+    stroke_point left[4],right[4],tangent;
+    split_cubic(p,.5,left,right);
+    if(!direction(left[2],right[1],&tangent)) return QUANTAPDF_ERROR_UNSUPPORTED;
     quantapdf_status status=cubic_strip(b,left,first,tangent,depth+1u);
     if(status!=QUANTAPDF_OK) return status;
     return cubic_strip(b,right,tangent,last,depth+1u);
 }
-typedef struct solid_subpath {
-    stroke_point start,current,first,last;
+typedef struct dash_cursor {
+    size_t index,logical;
+    double remain,endpoint_error;
+    int active;
+} dash_cursor;
+
+/* A MOVE restarts the pattern. Odd arrays repeat twice before the on/off
+ * state repeats. A zero entry at the initial phase is still a real dash. */
+static quantapdf_status dash_begin(stroke_builder *b,dash_cursor *s)
+{
+    const quantapdf_composer_path_operation *src=b->source;
+    double phase=fmod((double)src->dash_phase,b->dash_period);
+    s->logical=src->dash_count*(src->dash_count%2u ? 2u : 1u);
+    while(phase>0.0 && phase>=src->dash_lengths[s->index%src->dash_count]) {
+        if(++b->dash_work>QP_DASH_WORK) return QUANTAPDF_ERROR_UNSUPPORTED;
+        phase-=src->dash_lengths[s->index%src->dash_count];
+        s->index=(s->index+1u)%s->logical;
+    }
+    s->remain=(double)src->dash_lengths[s->index%src->dash_count]-phase;
+    return QUANTAPDF_OK;
+}
+
+static void dash_next(const stroke_builder *b,dash_cursor *s)
+{
+    s->index=(s->index+1u)%s->logical;
+    s->remain=b->source->dash_lengths[s->index%b->source->dash_count];
+}
+
+/* Keep the uncut tail of the authored segment across length subdivisions.
+ * Only actual dash boundaries split the geometry sent to cubic_strip. */
+typedef struct dash_segment {
+    stroke_point tail[4],first,last;
+    double start;
+    int cubic;
+} dash_segment;
+
+static double distance_between(stroke_point a,stroke_point z)
+{
+    return hypot(z.x-a.x,z.y-a.y);
+}
+
+static double cubic_length(const stroke_point *p,double *gap)
+{
+    double chord=distance_between(p[0],p[3]);
+    double polygon_length=distance_between(p[0],p[1])+distance_between(p[1],p[2])+
+        distance_between(p[2],p[3]);
+    *gap=fmax(0.0,polygon_length-chord);
+    return chord+0.5*(*gap);
+}
+
+/* Each prefix of an accepted leaf inherits its length bracket. Invert
+ * distance inside that leaf by bisection, including nonuniform speed. */
+static quantapdf_status dash_parameter(stroke_builder *b,const stroke_point *p,
+    double distance,double *t)
+{
+    double lo=0.0,hi=1.0;
+    for(unsigned i=0;i<QP_DASH_BISECTIONS;++i) {
+        stroke_point left[4],right[4];
+        double gap,mid=(lo+hi)*.5;
+        if(++b->dash_work>QP_DASH_WORK) return QUANTAPDF_ERROR_UNSUPPORTED;
+        split_cubic(p,mid,left,right);
+        double length=cubic_length(left,&gap);
+        if(length==distance) { *t=mid; return QUANTAPDF_OK; }
+        if(length<distance) lo=mid;
+        else hi=mid;
+    }
+    *t=(lo+hi)*.5;
+    return QUANTAPDF_OK;
+}
+
+static quantapdf_status dash_piece(stroke_builder *b,dash_cursor *s,
+    dash_segment *d,double end,int boundary)
+{
+    stroke_point left[4],first=d->first,last=d->last;
+    const stroke_point *piece=d->tail;
+    quantapdf_status status;
+    if(!(end>d->start)) return QUANTAPDF_ERROR_UNSUPPORTED;
+    if(end<1.0) {
+        double t=(end-d->start)/(1.0-d->start);
+        if(d->cubic) {
+            split_cubic(d->tail,t,left,d->tail);
+            if(!direction(left[2],d->tail[1],&last)) return QUANTAPDF_ERROR_UNSUPPORTED;
+        } else {
+            left[0]=d->tail[0];
+            left[3]=d->tail[0]=interpolate(left[0],d->tail[3],t);
+        }
+        piece=left;
+    }
+    if(s->index%2u==0u) {
+        if(!s->active) {
+            status=dash_cap(b,piece[0],first,1);
+            if(status!=QUANTAPDF_OK) return status;
+        }
+        status=d->cubic ? cubic_strip(b,piece,first,last,0u) :
+            segment(b,piece[0],piece[3],0,0);
+        if(status!=QUANTAPDF_OK) return status;
+        if(boundary) {
+            status=dash_cap(b,piece[3],last,0);
+            if(status!=QUANTAPDF_OK) return status;
+        }
+        s->active=!boundary;
+    }
+    d->first=last;
+    d->start=end;
+    return QUANTAPDF_OK;
+}
+
+static quantapdf_status dash_leaf(stroke_builder *b,dash_cursor *s,
+    dash_segment *d,const stroke_point *p,double lo,double hi,double length)
+{
+    double offset=0.0;
+    while(offset<length) {
+        quantapdf_status status;
+        if(++b->dash_work>QP_DASH_WORK) return QUANTAPDF_ERROR_UNSUPPORTED;
+        /* Consume zero dashes only where the path continues. A terminal
+         * zero dash lies outside the half-open interval of the subpath. */
+        if(s->remain==0.0) {
+            if(s->index%2u==0u) {
+                status=dash_cap(b,d->tail[0],d->first,1);
+                if(status!=QUANTAPDF_OK) return status;
+                status=dash_cap(b,d->tail[0],d->first,0);
+                if(status!=QUANTAPDF_OK) return status;
+            }
+            dash_next(b,s);
+            continue;
+        }
+        double available=length-offset;
+        /* Resolve a tie at an authored vertex using the observed length
+         * refinement. The full chord bound can hide a real short join. */
+        if(hi==1.0 && fabs(s->remain-available)<=s->endpoint_error) {
+            s->remain=available;
+            s->endpoint_error=0.0;
+        }
+        if(s->remain>available) {
+            s->remain-=available;
+            return hi==1.0 ? dash_piece(b,s,d,1.0,0) : QUANTAPDF_OK;
+        }
+        double next=s->remain==available ? length : offset+s->remain;
+        double end=hi;
+        if(!(next>offset)) return QUANTAPDF_ERROR_UNSUPPORTED;
+        if(next<length) {
+            double t=next/length;
+            if(d->cubic) {
+                status=dash_parameter(b,p,next,&t);
+                if(status!=QUANTAPDF_OK) return status;
+            }
+            end=lo+(hi-lo)*t;
+        }
+        status=dash_piece(b,s,d,end,1);
+        if(status!=QUANTAPDF_OK) return status;
+        dash_next(b,s);
+        offset=next;
+    }
+    return QUANTAPDF_OK;
+}
+
+/* User-space chord and control polygon bound arc length. Divide the
+ * device-space error allowance across cubics and parameter intervals so
+ * subdivision cannot accumulate a per-leaf phase drift. Validate the
+ * tangent even in gaps, where the strip compiler never sees the curve. */
+static quantapdf_status dash_cubic(stroke_builder *b,dash_cursor *s,dash_segment *d,
+    const stroke_point *p,double lo,double hi,unsigned depth)
+{
+    stroke_point left[4],right[4];
+    double mid=(lo+hi)*.5,gap,length=cubic_length(p,&gap);
+    if(++b->dash_work>QP_DASH_WORK) return QUANTAPDF_ERROR_UNSUPPORTED;
+    split_cubic(p,.5,left,right);
+    if(same_point(left[2],right[1])) return QUANTAPDF_ERROR_UNSUPPORTED;
+    if(length>0.0 && gap<=b->dash_error*(hi-lo)) {
+        size_t i=0;
+        double dx=p[3].x-p[0].x,dy=p[3].y-p[0].y;
+        for(;i<3u;++i) {
+            if(same_point(p[i],p[i+1u])) continue;
+            if((p[i+1u].x-p[i].x)*dx+(p[i+1u].y-p[i].y)*dy<=0.0) break;
+        }
+        if(i==3u) {
+            /* Both half estimates stay inside the certified bracket. Their
+             * sum gives a second measurement for endpoint decisions. */
+            double a=cubic_length(left,&gap),z=cubic_length(right,&gap);
+            s->endpoint_error+=fabs((a+z)-length);
+            quantapdf_status status=dash_leaf(b,s,d,left,lo,mid,a);
+            if(status!=QUANTAPDF_OK) return status;
+            return dash_leaf(b,s,d,right,mid,hi,z);
+        }
+    }
+    if(depth>=QP_CURVE_DEPTH) return QUANTAPDF_ERROR_UNSUPPORTED;
+    quantapdf_status status=dash_cubic(b,s,d,left,lo,mid,depth+1u);
+    if(status!=QUANTAPDF_OK) return status;
+    return dash_cubic(b,s,d,right,mid,hi,depth+1u);
+}
+
+typedef struct stroke_subpath {
+    stroke_point start,current,first,last,pen_end;
+    dash_cursor dash;
     size_t segments;
     int active,curves,had_line_command,open_terminal_return;
-} solid_subpath;
-static quantapdf_status solid_line(stroke_builder *b,solid_subpath *s,stroke_point z)
+} stroke_subpath;
+
+static int reversal(stroke_point u,stroke_point v)
 {
-    stroke_point u; quantapdf_status status;
-    if(same_point(s->current,z)) return QUANTAPDF_OK;
-    if(!direction(s->current,z,&u) || ++b->curve_segments>QP_STROKE_POINTS) return QUANTAPDF_ERROR_UNSUPPORTED;
-    if(s->segments) { status=join_directions(b,s->current,s->last,u); if(status!=QUANTAPDF_OK) return status; }
-    else s->first=u;
-    status=segment(b,s->current,z,0,0); if(status!=QUANTAPDF_OK) return status;
-    s->current=z; s->last=u; ++s->segments; return QUANTAPDF_OK;
+    return u.x*v.y==u.y*v.x && u.x*v.x+u.y*v.y<=0.0;
 }
-static quantapdf_status solid_finish(stroke_builder *b,solid_subpath *s,int closed)
+
+static quantapdf_status stroke_segment(stroke_builder *b,stroke_subpath *s,
+    const stroke_point *user,int cubic)
+{
+    const int dashed=b->source->dash_count!=0u;
+    const stroke_point *p=user;
+    stroke_point mapped[4],first,last;
+    quantapdf_status status;
+    /* Affine maps commute with de Casteljau splitting. Measure each dash in
+     * user space, then cut its page-space hairline at the same parameter.
+     * Compute tangents in the space where the pen is circular. */
+    if(b->hairline_map) {
+        const quantapdf_affine_transform *t=b->hairline_map;
+        for(size_t i=0;i<4u;++i) {
+            mapped[i]=(stroke_point){t->a*user[i].x+t->c*user[i].y,
+                                    t->b*user[i].x+t->d*user[i].y};
+            if(!valid_point(mapped[i])) return QUANTAPDF_ERROR_UNSUPPORTED;
+        }
+        p=mapped;
+    }
+    if(cubic) {
+        if(!(direction(p[0],p[1],&first) || direction(p[0],p[2],&first) || direction(p[0],p[3],&first)) ||
+           !(direction(p[2],p[3],&last) || direction(p[1],p[3],&last) || direction(p[0],p[3],&last)))
+            return QUANTAPDF_ERROR_UNSUPPORTED;
+    } else {
+        if(!direction(p[0],p[3],&first)) return QUANTAPDF_ERROR_UNSUPPORTED;
+        last=first;
+    }
+    if(!s->segments) {
+        s->first=first;
+        if(dashed) {
+            status=dash_begin(b,&s->dash);
+            if(status!=QUANTAPDF_OK) return status;
+        }
+    } else if(!dashed || s->dash.active) {
+        status=join_directions(b,p[0],s->last,first);
+        if(status!=QUANTAPDF_OK) return status;
+    } else if(reversal(s->last,first)) {
+        /* A gap cannot hide an unsupported cusp at an authored vertex. */
+        return QUANTAPDF_ERROR_UNSUPPORTED;
+    }
+    if(dashed) {
+        dash_segment d={{p[0],p[1],p[2],p[3]},first,last,0.0,cubic};
+        status=cubic ? dash_cubic(b,&s->dash,&d,user,0.0,1.0,0u) :
+            dash_leaf(b,&s->dash,&d,user,0.0,1.0,distance_between(user[0],user[3]));
+    } else if(cubic) {
+        status=cubic_strip(b,p,first,last,0u);
+    } else {
+        if(++b->curve_segments>QP_STROKE_POINTS) return QUANTAPDF_ERROR_UNSUPPORTED;
+        status=segment(b,p[0],p[3],0,0);
+    }
+    if(status!=QUANTAPDF_OK) return status;
+    s->current=user[3]; s->pen_end=p[3]; s->last=last;
+    ++s->segments; s->curves|=cubic;
+    return QUANTAPDF_OK;
+}
+
+static quantapdf_status stroke_line(stroke_builder *b,stroke_subpath *s,stroke_point z)
+{
+    stroke_point p[4]={s->current,s->current,z,z};
+    if(same_point(s->current,z)) return QUANTAPDF_OK;
+    return stroke_segment(b,s,p,0);
+}
+static quantapdf_status stroke_finish(stroke_builder *b,stroke_subpath *s,int closed)
 {
     quantapdf_status status;
     if(!s->segments) {
-        /* A closed single-point subpath is a zero-length stroke: round caps
-         * emit a bounded disk, butt/square paint nothing. This also applies
-         * after one or more authored coincident LINEs. The open MOVE-only
-         * subpath remains inert regardless of cap style. */
+        /* An open MOVE-only subpath is inert. CLOSE or a coincident
+         * LINE makes it a zero-length stroke with the usual cap rules. */
+        s->active=0;
+        return closed || s->had_line_command ? zero_length_subpath(b,s->start) : QUANTAPDF_OK;
+    }
+    if(b->source->dash_count) {
         if(closed) {
-            status=zero_length_subpath(b,s->start);
-            if(status==QUANTAPDF_OK) s->active=0;
-            return status;
+            status=stroke_line(b,s,s->start);
+            if(status!=QUANTAPDF_OK) return status;
+            if(reversal(s->last,s->first)) return QUANTAPDF_ERROR_UNSUPPORTED;
         }
-        if(!s->had_line_command) {
-            s->active=0;
-            return QUANTAPDF_OK;
-        }
-        if(!closed && s->had_line_command) {
-            status=zero_length_subpath(b,s->start);
-            if(status==QUANTAPDF_OK) s->active=0;
-            return status;
-        }
-        return QUANTAPDF_ERROR_UNSUPPORTED;
+        /* A closed seam still terminates the last open dash fragment. */
+        s->active=0;
+        return s->dash.active ? dash_cap(b,s->pen_end,s->last,0) : QUANTAPDF_OK;
     }
     if(closed) {
         /* The same one-segment A→B→CLOSE rule applies when another
          * subpath makes the overall operation use the cubic compiler.
-         * The first strip is already owned and validated by solid_line.
+         * The first strip is already owned and validated by stroke_line.
          * A finite miter limit makes an exact reversal fall back to bevel. */
         if(!s->curves && s->segments==1u && !same_point(s->current,s->start)) {
-            if(b->source->dash_count!=0u ||
-                (b->options->line_join!=QUANTAPDF_COMPOSER_LINE_JOIN_MITER &&
-                 b->options->line_join!=QUANTAPDF_COMPOSER_LINE_JOIN_BEVEL &&
-                 b->options->line_join!=QUANTAPDF_COMPOSER_LINE_JOIN_ROUND))
-                return QUANTAPDF_ERROR_UNSUPPORTED;
             if(b->options->line_join==QUANTAPDF_COMPOSER_LINE_JOIN_ROUND) {
                 status=round_cap(b,s->start,s->first,1);
                 if(status!=QUANTAPDF_OK) return status;
@@ -521,7 +674,7 @@ static quantapdf_status solid_finish(stroke_builder *b,solid_subpath *s,int clos
             }
             s->active=0; return QUANTAPDF_OK;
         }
-        status=solid_line(b,s,s->start); if(status!=QUANTAPDF_OK) return status;
+        status=stroke_line(b,s,s->start); if(status!=QUANTAPDF_OK) return status;
         if(!s->curves && s->segments<3u) return QUANTAPDF_ERROR_UNSUPPORTED;
         status=join_directions(b,s->start,s->last,s->first);
     } else if(s->open_terminal_return) {
@@ -538,81 +691,13 @@ static quantapdf_status solid_finish(stroke_builder *b,solid_subpath *s,int clos
     }
     s->active=0; return status;
 }
-static quantapdf_status curved_path(stroke_builder *b)
-{
-    solid_subpath s={0};
-    for(size_t i=0;i<b->source->command_count;++i) {
-        const quantapdf_composer_path_command *c=&b->source->commands[i];
-        stroke_point p={0,0};
-        quantapdf_status status;
-        if(c->kind==QUANTAPDF_COMPOSER_PATH_MOVE_TO ||
-           c->kind==QUANTAPDF_COMPOSER_PATH_LINE_TO ||
-           c->kind==QUANTAPDF_COMPOSER_PATH_CUBIC_TO)
-            p=(stroke_point){(double)c->point1.x,(double)c->point1.y};
-        if(c->kind==QUANTAPDF_COMPOSER_PATH_MOVE_TO) {
-            if(s.active) { status=solid_finish(b,&s,0); if(status!=QUANTAPDF_OK) return status; }
-            if(!valid_point(p)) return QUANTAPDF_ERROR_UNSUPPORTED;
-            memset(&s,0,sizeof(s)); s.active=1; s.start=s.current=p;
-        } else if(c->kind==QUANTAPDF_COMPOSER_PATH_LINE_TO) {
-            if(!s.active || !valid_point(p)) return QUANTAPDF_ERROR_UNSUPPORTED;
-            s.had_line_command=1;
-            /* Open exact A→B→A requires no duplicate strip. Accept only
-             * when no additional segment follows before the next MOVE or
-             * the end of the operation. A separate cubic may have selected
-             * this private compiler, but cannot change the cusp policy. */
-            if((i+1u==b->source->command_count ||
-                b->source->commands[i+1u].kind==QUANTAPDF_COMPOSER_PATH_MOVE_TO) &&
-               s.segments==1u && !s.curves &&
-               same_point(p,s.start) && !same_point(s.current,s.start) &&
-               b->source->dash_count==0u &&
-               (b->options->line_join==QUANTAPDF_COMPOSER_LINE_JOIN_MITER ||
-                b->options->line_join==QUANTAPDF_COMPOSER_LINE_JOIN_BEVEL ||
-                b->options->line_join==QUANTAPDF_COMPOSER_LINE_JOIN_ROUND)) {
-                s.open_terminal_return=1;
-                continue;
-            }
-            /* Normalize only the terminal exact explicit return before
-             * CLOSE. In a mixed cubic operation the first strip has already
-             * been emitted, and solid_finish will add its Bevel/Round joins. */
-            if(i+1u<b->source->command_count &&
-                b->source->commands[i+1u].kind==QUANTAPDF_COMPOSER_PATH_CLOSE &&
-                s.segments==1u && !s.curves &&
-                same_point(p,s.start) && !same_point(s.current,s.start) &&
-                b->source->dash_count==0u &&
-                (b->options->line_join==QUANTAPDF_COMPOSER_LINE_JOIN_MITER ||
-                 b->options->line_join==QUANTAPDF_COMPOSER_LINE_JOIN_BEVEL ||
-                 b->options->line_join==QUANTAPDF_COMPOSER_LINE_JOIN_ROUND))
-                continue;
-            status=solid_line(b,&s,p); if(status!=QUANTAPDF_OK) return status;
-        } else if(c->kind==QUANTAPDF_COMPOSER_PATH_CUBIC_TO) {
-            stroke_point controls[4]={s.current,p,{c->point2.x,c->point2.y},{c->point3.x,c->point3.y}},first,last;
-            if(!s.active || !valid_point(p) || !valid_point(controls[2]) || !valid_point(controls[3])) return QUANTAPDF_ERROR_UNSUPPORTED;
-            if(!(direction(controls[0],controls[1],&first) || direction(controls[0],controls[2],&first) || direction(controls[0],controls[3],&first)) ||
-               !(direction(controls[2],controls[3],&last) || direction(controls[1],controls[3],&last) || direction(controls[0],controls[3],&last)))
-                return QUANTAPDF_ERROR_UNSUPPORTED;
-            if(s.segments) { status=join_directions(b,s.current,s.last,first); if(status!=QUANTAPDF_OK) return status; }
-            else s.first=first;
-            status=cubic_strip(b,controls,first,last,0u); if(status!=QUANTAPDF_OK) return status;
-            s.current=controls[3]; s.last=last; ++s.segments; s.curves=1;
-        } else if(c->kind==QUANTAPDF_COMPOSER_PATH_CLOSE) {
-            if(!s.active) return QUANTAPDF_ERROR_UNSUPPORTED;
-            status=solid_finish(b,&s,1); if(status!=QUANTAPDF_OK) return status;
-        } else return QUANTAPDF_ERROR_UNSUPPORTED;
-    }
-    return s.active ? solid_finish(b,&s,0) : QUANTAPDF_OK;
-}
-
-/* A monotone collinear cubic has exactly the same geometric trace and
- * arc length as its endpoint segment, even when its parameter speed varies.
- * This admits a narrow, mathematically exact subset of dashed cubics without
- * approximating curve length or silently flattening a genuinely curved path. */
+/* A monotone collinear cubic has exactly the length of its chord, even
+ * with a nonlinear parameterization. Keep line dash positions exact. */
 static int cubic_is_monotone_collinear(stroke_point p0,stroke_point p1,
     stroke_point p2,stroke_point p3)
 {
     const double dx=p3.x-p0.x,dy=p3.y-p0.y;
-    if(!valid_point(p0) || !valid_point(p1) || !valid_point(p2) ||
-        !valid_point(p3) || (dx==0.0 && dy==0.0))
-        return 0;
+    if(dx==0.0 && dy==0.0) return 0;
     if(dx*(p1.y-p0.y)-dy*(p1.x-p0.x)!=0.0 ||
         dx*(p2.y-p0.y)-dy*(p2.x-p0.x)!=0.0)
         return 0;
@@ -626,56 +711,53 @@ static int cubic_is_monotone_collinear(stroke_point p0,stroke_point p1,
         p0.y>=p1.y && p1.y>=p2.y && p2.y>=p3.y;
 }
 
-/* Normalize only exact monotone collinear cubic segments. Dash distances are
- * then measured on their exact line traces; every other cubic+dash pair
- * remains an atomic UNSUPPORTED result until curved arc-length is qualified. */
-static quantapdf_status normalize_dashed_collinear_cubics(
-    const quantapdf_composer_path_operation *source,
-    quantapdf_composer_path_operation *normalized,
-    quantapdf_composer_path_command **owned_commands)
+static quantapdf_status stroke_path(stroke_builder *b)
 {
-    stroke_point current={0,0},start={0,0};
-    int active=0;
-    quantapdf_composer_path_command *commands;
-    *owned_commands=NULL;
-    commands=(quantapdf_composer_path_command *)calloc(
-        source->command_count,sizeof(*commands));
-    if(!commands) return QUANTAPDF_ERROR_NOMEM;
-    memcpy(commands,source->commands,source->command_count*sizeof(*commands));
-    for(size_t i=0;i<source->command_count;++i) {
-        quantapdf_composer_path_command *c=&commands[i];
+    stroke_subpath s={0};
+    for(size_t i=0;i<b->source->command_count;++i) {
+        const quantapdf_composer_path_command *c=&b->source->commands[i];
+        stroke_point p={0,0};
+        quantapdf_status status;
+        if(c->kind==QUANTAPDF_COMPOSER_PATH_MOVE_TO ||
+           c->kind==QUANTAPDF_COMPOSER_PATH_LINE_TO ||
+           c->kind==QUANTAPDF_COMPOSER_PATH_CUBIC_TO)
+            p=(stroke_point){(double)c->point1.x,(double)c->point1.y};
         if(c->kind==QUANTAPDF_COMPOSER_PATH_MOVE_TO) {
-            current=start=(stroke_point){c->point1.x,c->point1.y};
-            if(!valid_point(current)) goto unsupported;
-            active=1;
+            if(s.active) { status=stroke_finish(b,&s,0); if(status!=QUANTAPDF_OK) return status; }
+            if(!valid_point(p)) return QUANTAPDF_ERROR_UNSUPPORTED;
+            memset(&s,0,sizeof(s)); s.active=1; s.start=s.current=p;
         } else if(c->kind==QUANTAPDF_COMPOSER_PATH_LINE_TO) {
-            if(!active) goto unsupported;
-            current=(stroke_point){c->point1.x,c->point1.y};
-            if(!valid_point(current)) goto unsupported;
+            if(!s.active || !valid_point(p)) return QUANTAPDF_ERROR_UNSUPPORTED;
+            s.had_line_command=1;
+            /* An exact terminal A→B→A solid return reuses the first strip.
+             * CLOSE supplies its own reversal join. An open return receives
+             * the shared cap at A only once. */
+            if(!b->source->dash_count && s.segments==1u && !s.curves &&
+               same_point(p,s.start) && !same_point(s.current,s.start)) {
+                if(i+1u==b->source->command_count ||
+                   b->source->commands[i+1u].kind==QUANTAPDF_COMPOSER_PATH_MOVE_TO) {
+                    s.open_terminal_return=1;
+                    continue;
+                }
+                if(b->source->commands[i+1u].kind==QUANTAPDF_COMPOSER_PATH_CLOSE) continue;
+            }
+            status=stroke_line(b,&s,p); if(status!=QUANTAPDF_OK) return status;
         } else if(c->kind==QUANTAPDF_COMPOSER_PATH_CUBIC_TO) {
-            stroke_point p1={c->point1.x,c->point1.y};
-            stroke_point p2={c->point2.x,c->point2.y};
-            stroke_point end={c->point3.x,c->point3.y};
-            if(!active || !cubic_is_monotone_collinear(current,p1,p2,end))
-                goto unsupported;
-            c->kind=QUANTAPDF_COMPOSER_PATH_LINE_TO;
-            c->point1=c->point3;
-            current=end;
+            stroke_point controls[4]={s.current,p,{c->point2.x,c->point2.y},{c->point3.x,c->point3.y}};
+            if(!s.active || !valid_point(p) || !valid_point(controls[2]) || !valid_point(controls[3])) return QUANTAPDF_ERROR_UNSUPPORTED;
+            if(b->source->dash_count && cubic_is_monotone_collinear(controls[0],p,controls[2],controls[3])) {
+                status=stroke_line(b,&s,controls[3]);
+                if(status!=QUANTAPDF_OK) return status;
+                continue;
+            }
+            status=stroke_segment(b,&s,controls,1);
+            if(status!=QUANTAPDF_OK) return status;
         } else if(c->kind==QUANTAPDF_COMPOSER_PATH_CLOSE) {
-            if(!active) goto unsupported;
-            current=start;
-            active=0;
-        } else {
-            goto unsupported;
-        }
+            if(!s.active) return QUANTAPDF_ERROR_UNSUPPORTED;
+            status=stroke_finish(b,&s,1); if(status!=QUANTAPDF_OK) return status;
+        } else return QUANTAPDF_ERROR_UNSUPPORTED;
     }
-    *normalized=*source;
-    normalized->commands=commands;
-    *owned_commands=commands;
-    return QUANTAPDF_OK;
-unsupported:
-    free(commands);
-    return QUANTAPDF_ERROR_UNSUPPORTED;
+    return s.active ? stroke_finish(b,&s,0) : QUANTAPDF_OK;
 }
 
 void quantapdf_ir_stroke_polyline_dispose_v1(quantapdf_composer_path_operation *fill)
@@ -684,22 +766,15 @@ void quantapdf_ir_stroke_polyline_dispose_v1(quantapdf_composer_path_operation *
     free(fill->commands); memset(fill,0,sizeof(*fill));
 }
 
-/* Planned strokes have a device resolution. PDFium/AGG clamps subpixel
- * stroke width after its transform decomposition. In the source-path space
- * this threshold is 2 / (|M ex| + |M ey|), where M is the complete
- * authored-transform -> FIT matrix. This applies to ALL eligible planned
- * strokes; it never rewrites the authored options or the original PDF.
- * Unknown/singular/out-of-range transforms stay fail-closed. */
-static quantapdf_status planned_stroke_options(
-    const quantapdf_composer_path_options *o, const double *device,
-    quantapdf_composer_path_options *effective)
+/* FIT has a minimum width of 2 / (|M ex| + |M ey|). Physical hairlines
+ * use the isotropic page-to-device scale, so this gives one pixel. */
+static quantapdf_status plan_stroke_width(
+    quantapdf_composer_path_options *o,const double *device)
 {
     double a=1.0,b=0.0,c=0.0,d=1.0;
     {
         const quantapdf_affine_transform *t=&o->transform;
-        const int zero=t->a==0 && t->b==0 && t->c==0 &&
-            t->d==0 && t->e==0 && t->f==0;
-        if (!zero) {
+        if (!default_transform(t)) {
             a=t->a; b=t->b; c=t->c; d=t->d;
         }
     }
@@ -716,25 +791,23 @@ static quantapdf_status planned_stroke_options(
     const double width=fmax((double)o->stroke_width,2.0/sum);
     if (!isfinite(width) || width <= 0.0 || width > 2048.0)
         return QUANTAPDF_ERROR_UNSUPPORTED;
-    *effective=*o;
-    effective->stroke_width=(float)width;
-    if (!isfinite(effective->stroke_width) ||
-        effective->stroke_width <= 0.0f ||
-        effective->stroke_width > 2048.0f)
+    o->stroke_width=(float)width;
+    if (!isfinite(o->stroke_width) ||
+        o->stroke_width <= 0.0f ||
+        o->stroke_width > 2048.0f)
         return QUANTAPDF_ERROR_UNSUPPORTED;
     return QUANTAPDF_OK;
 }
 
 static quantapdf_status outline_impl(
     const quantapdf_composer_path_operation *source,size_t max_edges,const double *device,
-    quantapdf_composer_path_operation *out_fill)
+    quantapdf_composer_path_command *scratch,quantapdf_composer_path_operation *out_fill)
 {
     stroke_builder b={0};
     stroke_point points[QP_STROKE_POINTS];
-    quantapdf_composer_path_operation normalized={0};
-    quantapdf_composer_path_command *normalized_commands=NULL;
     size_t n=0;
     int zero_length_segment=0;
+    double shortest_dash=QP_STROKE_COORD,dash_scale=0.0;
     quantapdf_status status=QUANTAPDF_ERROR_UNSUPPORTED;
     const quantapdf_composer_path_options *o;
     quantapdf_composer_path_options effective_options={0};
@@ -747,7 +820,8 @@ static quantapdf_status outline_impl(
          source->commands[0].kind!=QUANTAPDF_COMPOSER_PATH_MOVE_TO) ||
         source->command_count>QP_STROKE_POINTS ||
         o->stroke!=1 || o->fill!=0 || (o->stroke_argb>>24)!=255u ||
-        !isfinite(o->stroke_width) || o->stroke_width<=0 || o->stroke_width>2048 ||
+        !isfinite(o->stroke_width) || o->stroke_width<0 || o->stroke_width>2048 ||
+        (o->stroke_width==0 && !scratch) ||
         !isfinite(o->miter_limit) || o->miter_limit<1 || o->miter_limit>1000 ||
         (o->line_cap!=QUANTAPDF_COMPOSER_LINE_CAP_BUTT &&
          o->line_cap!=QUANTAPDF_COMPOSER_LINE_CAP_SQUARE &&
@@ -762,40 +836,45 @@ static quantapdf_status outline_impl(
         o->graphics_state_id!=0 ||
         o->fill_paint_id!=0 || o->stroke_paint_id!=0)
         return QUANTAPDF_ERROR_UNSUPPORTED;
-    if (device != NULL) {
-        status=planned_stroke_options(o,device,&effective_options);
+    effective_options=*o;
+    if(scratch && o->stroke_width==0 && source->dash_count && !default_transform(&o->transform)) {
+        dash_scale=arc_scale(o,device);
+        if(dash_scale<=0.0) return QUANTAPDF_ERROR_UNSUPPORTED;
+        b.hairline_map=&o->transform;
+        /* Keep the local origin separate to preserve float precision. */
+        effective_options.transform=(quantapdf_affine_transform){1,0,0,1,o->transform.e,o->transform.f};
+    }
+    /* Physical PDFs retain subpixel widths. Only a zero-width hairline
+     * requests the thinnest device stroke. FIT retains its own minimum. */
+    if (device != NULL && (!scratch || o->stroke_width==0)) {
+        status=plan_stroke_width(&effective_options,device);
         if (status!=QUANTAPDF_OK) return status;
     }
-    if(o->line_cap==QUANTAPDF_COMPOSER_LINE_CAP_ROUND || o->line_join==QUANTAPDF_COMPOSER_LINE_JOIN_ROUND) {
-        b.arc_scale=arc_scale(o,device);
+    for(size_t i=0;i<source->command_count;++i)
+        if(source->commands[i].kind==QUANTAPDF_COMPOSER_PATH_CUBIC_TO) ++b.curve_count;
+    if(b.curve_count || o->line_cap==QUANTAPDF_COMPOSER_LINE_CAP_ROUND ||
+        o->line_join==QUANTAPDF_COMPOSER_LINE_JOIN_ROUND) {
+        b.arc_scale=arc_scale(&effective_options,device);
         if(b.arc_scale<=0.0) return QUANTAPDF_ERROR_UNSUPPORTED;
+        if(!b.hairline_map) dash_scale=b.arc_scale;
     }
     for(size_t i=0;i<source->dash_count;++i) {
         double v=source->dash_lengths[i];
         if(!isfinite(v) || v<0.0 || v>QP_STROKE_COORD) return QUANTAPDF_ERROR_UNSUPPORTED;
         b.dash_period+=v;
+        if(v>0.0 && v<shortest_dash) shortest_dash=v;
     }
     if(source->dash_count && b.dash_period==0.0) return QUANTAPDF_ERROR_UNSUPPORTED;
     if(source->dash_count%2u) b.dash_period*=2.0;
     b.source=source;
-    b.commands=calloc(QP_STROKE_COMMANDS,sizeof(*b.commands));
+    b.commands=scratch?scratch:calloc(QP_STROKE_COMMANDS,sizeof(*b.commands));
     if (!b.commands) return QUANTAPDF_ERROR_NOMEM;
-    b.max_edges=max_edges; b.options=device ? &effective_options : o;
-    for(size_t i=0;i<source->command_count;++i)
-        if(source->commands[i].kind==QUANTAPDF_COMPOSER_PATH_CUBIC_TO) b.curve_mode=1;
-    if(b.curve_mode && source->dash_count) {
-        status=normalize_dashed_collinear_cubics(
-            source,&normalized,&normalized_commands);
-        if(status!=QUANTAPDF_OK) goto fail;
-        source=&normalized;
-        b.source=source;
-        o=&source->options;
-        b.options=device ? &effective_options : o;
-        b.curve_mode=0;
-    } else if(b.curve_mode) {
-        b.arc_scale=arc_scale(o,device);
-        if(b.arc_scale<=0.0) goto fail;
-        status=curved_path(&b); if(status!=QUANTAPDF_OK) goto fail;
+    b.max_edges=max_edges; b.options=&effective_options;
+    if(b.curve_count && source->dash_count)
+        b.dash_error=fmin(QP_DASH_LENGTH_ERROR/dash_scale,
+            shortest_dash*QP_DASH_RELATIVE_ERROR)/b.curve_count;
+    if(b.curve_count || source->dash_count) {
+        status=stroke_path(&b); if(status!=QUANTAPDF_OK) goto fail;
         goto publish;
     }
     for (size_t i=0;i<source->command_count;++i) {
@@ -836,6 +915,7 @@ publish:
         /* A validated path entirely inside an off interval has exactly empty
          * coverage. Opposite directed edges encode that zero-winding fill,
          * while still passing normal transform/Clip/budget validation. */
+        effective_options.transform=o->transform;
         b.commands[0]=source->commands[0];
         int found_distinct=0;
         for(size_t i=1;i<source->command_count;++i) {
@@ -859,12 +939,10 @@ publish:
     out_fill->commands=b.commands; out_fill->command_count=b.count;
     out_fill->options.fill=1; out_fill->options.fill_argb=o->stroke_argb;
     out_fill->options.fill_rule=QUANTAPDF_COMPOSER_FILL_NONZERO;
-    out_fill->options.transform=o->transform;
-    free(normalized_commands);
+    out_fill->options.transform=effective_options.transform;
     return QUANTAPDF_OK;
 fail:
-    free(normalized_commands);
-    free(b.commands);
+    if(!scratch) free(b.commands);
     return status==QUANTAPDF_OK ? QUANTAPDF_ERROR_UNSUPPORTED : status;
 }
 
@@ -872,7 +950,7 @@ quantapdf_status quantapdf_ir_stroke_polyline_outline_v1(
     const quantapdf_composer_path_operation *source,size_t max_edges,
     quantapdf_composer_path_operation *out_fill)
 {
-    return outline_impl(source,max_edges,NULL,out_fill);
+    return outline_impl(source,max_edges,NULL,NULL,out_fill);
 }
 quantapdf_status quantapdf_ir_stroke_polyline_outline_v1_planned(
     const quantapdf_composer_path_operation *source,size_t max_edges,
@@ -883,5 +961,18 @@ quantapdf_status quantapdf_ir_stroke_polyline_outline_v1_planned(
     if(!plan) return QUANTAPDF_ERROR_ARGUMENT;
     if(!quantapdf_native_device_plan_matches_page(plan,(float)plan->width_points,
         (float)plan->height_points,QUANTAPDF_NATIVE_DEVICE_MAX_PIXELS)) return QUANTAPDF_ERROR_UNSUPPORTED;
-    return outline_impl(source,max_edges,plan->from_composer,out_fill);
+    return outline_impl(source,max_edges,plan->from_composer,NULL,out_fill);
+}
+
+size_t quantapdf_ir_stroke_scratch_bytes_v1(void)
+{
+    return QP_STROKE_COMMANDS*sizeof(quantapdf_composer_path_command);
+}
+
+quantapdf_status quantapdf_ir_stroke_scene_v1(
+    const quantapdf_composer_path_operation *source,size_t max_edges,
+    const double device[6],quantapdf_composer_path_command *scratch,
+    quantapdf_composer_path_operation *out_fill)
+{
+    return outline_impl(source,max_edges,device,scratch,out_fill);
 }

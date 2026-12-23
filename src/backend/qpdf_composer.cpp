@@ -1,5 +1,7 @@
 #include "validation/validation.h"
 #include "qpdf_composer.h"
+#include "qpdf_reflow.h"
+#include "document_backend.h"
 
 #include "ir/ir.h"
 #include "resource/composer_blend_names.h"
@@ -495,6 +497,16 @@ std::string glyph_hex(
     return out.str();
 }
 
+double embedded_line_x(quantapdf_rect bounds, double width,
+                       quantapdf_composer_text_alignment alignment)
+{
+    if (alignment == QUANTAPDF_COMPOSER_TEXT_ALIGN_CENTER)
+        return bounds.x0 + (bounds.x1 - bounds.x0 - width) / 2.0;
+    if (alignment == QUANTAPDF_COMPOSER_TEXT_ALIGN_RIGHT)
+        return bounds.x1 - width;
+    return bounds.x0;
+}
+
 void append_embedded_text_content(
     std::string& content,
     quantapdf_composer_page_state const& page,
@@ -527,13 +539,7 @@ void append_embedded_text_content(
     double const blue = (options.argb & 0xffu) / 255.0;
 
     for (auto const& line: lines) {
-        double x = operation.bounds.x0;
-        if (options.alignment == QUANTAPDF_COMPOSER_TEXT_ALIGN_CENTER)
-            x += (operation.bounds.x1 - operation.bounds.x0 -
-                  line.width_points) /
-                2.0;
-        else if (options.alignment == QUANTAPDF_COMPOSER_TEXT_ALIGN_RIGHT)
-            x = operation.bounds.x1 - line.width_points;
+        double const x = embedded_line_x(operation.bounds, line.width_points, options.alignment);
         if (baseline_y > operation.bounds.y1)
             break;
         content +=
@@ -1893,6 +1899,59 @@ std::string page_content(
 }
 
 } // namespace
+
+quantapdf_status quantapdf_qpdf_layout_paragraph(
+    QPDF& pdf, const quantapdf_backend_paragraph& paragraph,
+    quantapdf_reflow_content& content)
+{
+    using namespace quantapdf::detail;
+    auto const& font = *paragraph.font;
+    auto const& options = *paragraph.options;
+    std::span frames(paragraph.frames, paragraph.frame_count);
+    ttf_font_face face;
+    auto status = ttf_font_face::parse(font.data, font.size, &face);
+    if (status != QUANTAPDF_OK)
+        return status;
+    if (face.outline_kind != sfnt_outline_kind::true_type)
+        return QUANTAPDF_ERROR_UNSUPPORTED;
+    std::vector<embedded_text_line> lines;
+    auto const bounds = frames.front().bounds;
+    status = layout_embedded_text(paragraph.text, options, face,
+        bounds.x1 - bounds.x0, &lines, frames);
+    if (status != QUANTAPDF_OK)
+        return status;
+
+    embedded_font_usage usage;
+    content.shows.resize(frames.size());
+    for (auto const& line: lines) {
+        if (line.glyphs.empty())
+            continue;
+        for (auto const& glyph: line.glyphs) {
+            auto [entry, inserted] = usage.glyph_to_unicode.emplace(glyph.glyph, glyph.codepoint);
+            if (!inserted && entry->second != glyph.codepoint)
+                return QUANTAPDF_ERROR_UNSUPPORTED;
+        }
+        auto const box = frames[line.frame].bounds;
+        double const x = embedded_line_x(box, line.width_points, options.alignment);
+        // The writer cancels the enclosing CTM and uses upward-positive
+        // text space with the displayed page's top left as origin.
+        content.shows[line.frame] += "1 0 0 1 " + number(x) + " " +
+            number(-(box.y0 + line.baseline)) + " Tm " + glyph_hex(line.glyphs) + " Tj\n";
+    }
+    for (auto& show: content.shows)
+        if (show.empty())
+            show = "<> Tj\n";
+    content.style = " " + number(options.font_size) + " Tf " +
+        number(((options.argb >> 16u) & 0xffu) / 255.0) + " " +
+        number(((options.argb >> 8u) & 0xffu) / 255.0) + " " +
+        number((options.argb & 0xffu) / 255.0) + " rg ";
+    try {
+        content.font = make_embedded_font(pdf, font, face, usage, options.font_id - 1u);
+    } catch (font_program_failure const& failure) {
+        return failure.status;
+    }
+    return QUANTAPDF_OK;
+}
 
 extern "C" quantapdf_status quantapdf_png_decode(
     unsigned char const* data,

@@ -37,6 +37,10 @@ int quantapdf_graphics_state_id_valid_internal(
     const quantapdf_composer *composer,
     quantapdf_composer_graphics_state_id graphics_state_id);
 
+int quantapdf_embedded_style_valid_internal(
+    const quantapdf_composer *composer,
+    const quantapdf_composer_embedded_text_options *options);
+
 #ifdef __cplusplus
 }
 #endif
